@@ -1,0 +1,24 @@
+---
+title: "Worker and WASM"
+description: "Select a delivery mode for your Content Security Policy."
+sidebar_position: 3
+---
+
+## Default Blob worker
+
+A lazy chunk creates a module worker for each job. Its embedded, encoder-only libwebp WASM runs locally. Allow the app chunks, `worker-src blob:` and WASM compilation in `script-src` (typically `'wasm-unsafe-eval'`). Review these directives with your existing policy.
+
+## Same-origin worker
+
+For `worker-src 'self'`, copy the exported `@takazudo/zudo-image-compressor/worker.js` from the same installed version to the path below at build time. Serve JavaScript and permit WASM compilation on the worker response. Refresh cached copies with each upgrade.
+
+Only same-origin HTTP(S) URLs without credentials are accepted. Never use a user-provided URL. CSP failures may appear as WORKER_FAILED. There is no automatic downgrade.
+
+```ts
+import { compressImage } from "@takazudo/zudo-image-compressor";
+
+export function compressLocal(file: File) {
+  const workerUrl = new URL("/assets/compressor-worker.js", location.origin);
+  return compressImage(file, { workerUrl });
+}
+```

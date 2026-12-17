@@ -1,0 +1,13 @@
+---
+title: "開発と変更履歴"
+description: "開発状況とリリース候補の確認手順です。"
+sidebar_position: 6
+---
+
+## 変更履歴
+
+公開準備中です。[進捗](https://github.com/Takazudo/zudo-image-compressor/issues/1) と [実装 PR #9](https://github.com/Takazudo/zudo-image-compressor/pull/9) を参照してください。
+
+## リリース前後の確認
+
+実装ブランチのルート README に従い Linux 環境を準備します。ロックファイルに従ってインストールし、2 回ビルドしてエンコーダーのハッシュを照合します。単体テストとパッケージ版のブラウザーテストで CSP と独立した画素比較を確認します。ライセンスと脆弱性情報も確認します。サンプルの有効化前に、新しい Vite プロジェクトで公開版のバージョン、エクスポート、ワーカーの一致を確認します。

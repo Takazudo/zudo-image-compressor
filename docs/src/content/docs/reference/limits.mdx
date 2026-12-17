@@ -1,0 +1,13 @@
+---
+title: "Performance and limits"
+description: "Budget for decoded pixels, queue time and WASM."
+sidebar_position: 5
+---
+
+## Input budget
+
+Allow up to 32 MiB, 8,192 pixels per edge and 8,388,608 pixels total. A 4096 × 2160 frame exceeds the pixel budget. Limits also include 4,096 chunks or segments, 1 MiB of metadata and 256 JPEG scans.
+
+## Peak memory
+
+One job runs per module instance. Its 30-second deadline excludes queue time. At the pixel limit a single RGBA buffer takes 32 MiB. WASM has its own 128 MiB cap, separate from browser allocations. Complex images may still exhaust memory. Avoid queuing a whole gallery at once.

@@ -1,0 +1,25 @@
+---
+title: "Basic usage"
+description: "Compare byte counts and preview the returned Blob."
+sidebar_position: 2
+---
+
+## Preview a result
+
+This draft example takes a local File and an existing image element. Compression stays on the device. The calling app controls any subsequent storage or sharing.
+
+## Release the preview
+
+Keep the cleanup function and call it when replacing the preview or leaving the page. Handle [rejections](/docs/reference/errors/) in the caller.
+
+```ts
+import { compressImage } from "@takazudo/zudo-image-compressor";
+
+export async function preview(file: File, img: HTMLImageElement) {
+  const result = await compressImage(file);
+  console.log(result.originalSize, result.size, result.mimeType);
+  const url = URL.createObjectURL(result.blob);
+  img.src = url;
+  return () => URL.revokeObjectURL(url);
+}
+```

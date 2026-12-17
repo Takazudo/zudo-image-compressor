@@ -1,0 +1,27 @@
+---
+title: "API reference"
+description: "Read the returned dimensions, MIME type and bytes."
+sidebar_position: 1
+---
+
+## compressImage
+
+Draft signature. Pass one nonempty Blob or File. Options accept an AbortSignal and a trusted [worker URL](/docs/reference/workers/).
+
+## CompressionResult
+
+Use `width` and `height` for the oriented display dimensions. Compare `originalSize` with `size` in bytes. Choose the extension from `mimeType`, even if the input label differs.
+
+- `compressed: true` returns a smaller WebP Blob without source metadata.
+- `compressed: false` returns the very same input object in `blob`, with equal sizes and image/png or image/jpeg. It may retain sensitive metadata such as GPS coordinates.
+
+Unsupported inputs and processing failures [reject](/docs/reference/errors/).
+
+```ts
+import type { CompressionResult } from "@takazudo/zudo-image-compressor";
+
+declare function compressImage(
+  input: Blob,
+  options?: { signal?: AbortSignal; workerUrl?: URL }
+): Promise<CompressionResult>;
+```

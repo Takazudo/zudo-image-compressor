@@ -1,0 +1,25 @@
+---
+title: "基本の使い方"
+description: "バイト数を比較し、返された Blob を表示します。"
+sidebar_position: 2
+---
+
+## 結果を表示する
+
+開発中の API を使い、端末内の File と既存の画像要素を渡します。処理は端末内で完結します。保存や共有は呼び出し側が管理します。
+
+## プレビューを解放する
+
+戻り値の関数を保持し、画像の差し替え時やページを離れるときに実行します。[エラー](/ja/docs/reference/errors/) は呼び出し側で処理します。
+
+```ts
+import { compressImage } from "@takazudo/zudo-image-compressor";
+
+export async function preview(file: File, img: HTMLImageElement) {
+  const result = await compressImage(file);
+  console.log(result.originalSize, result.size, result.mimeType);
+  const url = URL.createObjectURL(result.blob);
+  img.src = url;
+  return () => URL.revokeObjectURL(url);
+}
+```

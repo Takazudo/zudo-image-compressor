@@ -1,0 +1,30 @@
+---
+title: "キャンセルとエラー"
+description: "不要な処理を中止し、失敗の原因を区別します。"
+sidebar_position: 4
+---
+
+## キャンセル
+
+`controller.abort()` で待機中または実行中の処理を中止します。Promise は `signal.reason` で拒否されます。次の選択には新しいコントローラーを使います。
+
+## CompressionError.code
+
+- UNSUPPORTED_FORMAT、ANIMATED、INVALID_IMAGE、DECODE_FAILED では入力を確認します。
+- LIMIT_EXCEEDED、TIMEOUT では画像を縮小します。
+- WORKER_FAILED、WASM_FAILED、ENCODE_FAILED では配信設定とメモリーを確認します。自動再試行はありません。
+
+```ts
+import { compressImage, CompressionError } from "@takazudo/zudo-image-compressor";
+
+export async function run(file: File, controller: AbortController) {
+  const { signal } = controller;
+  try {
+    return await compressImage(file, { signal });
+  } catch (error) {
+    if (signal.aborted && error === signal.reason) return;
+    if (error instanceof CompressionError) console.error(error.code);
+    throw error;
+  }
+}
+```

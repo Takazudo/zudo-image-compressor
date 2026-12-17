@@ -1,0 +1,26 @@
+---
+title: "Example"
+description: "Generate a transparent test tile without selecting a file."
+sidebar_position: 3
+---
+
+## Synthetic PNG
+
+The demo is disabled until an exact npm release passes browser tests. This draft snippet draws a square on a transparent background. Run it in a client module after installation. Compare byte counts in the console. Equal sizes mean the original was kept.
+
+<button type="button" disabled>Compress sample · awaiting release</button>
+
+```ts
+import { compressImage } from "@takazudo/zudo-image-compressor";
+
+const tile = document.createElement("canvas");
+tile.width = tile.height = 256;
+const ctx = tile.getContext("2d")!;
+ctx.fillStyle = "#116457";
+ctx.fillRect(32, 32, 192, 192);
+const png = await new Promise<Blob>((resolve, reject) =>
+  tile.toBlob(blob => blob ? resolve(blob) : reject(Error("PNG")))
+);
+const result = await compressImage(png);
+console.log(result.originalSize, result.size, result.compressed);
+```

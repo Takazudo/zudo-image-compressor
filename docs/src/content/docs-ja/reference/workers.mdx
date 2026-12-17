@@ -1,0 +1,24 @@
+---
+title: "ワーカーと WASM"
+description: "CSP に合わせて配信方法を選びます。"
+sidebar_position: 3
+---
+
+## 標準の Blob ワーカー
+
+遅延読み込みしたチャンクが処理ごとにモジュールワーカーを作ります。内蔵の符号化専用 libwebp WASM が端末内で動作します。既存の CSP を確認し、アプリのチャンク、`worker-src blob:`、`script-src` での WASM コンパイル（通常は `'wasm-unsafe-eval'`）を許可します。
+
+## 同一オリジンのワーカー
+
+`worker-src 'self'` ではビルド時に同じインストール版の `@takazudo/zudo-image-compressor/worker.js` を下記のパスにコピーします。JavaScript として配信し、ワーカーの応答でも WASM コンパイルを許可します。更新時はキャッシュも入れ替えます。
+
+認証情報のない同一オリジンの HTTP(S) URL に限ります。利用者が入力した URL は使わないでください。CSP による失敗は WORKER_FAILED になる場合があります。別方式への自動切り替えはありません。
+
+```ts
+import { compressImage } from "@takazudo/zudo-image-compressor";
+
+export function compressLocal(file: File) {
+  const workerUrl = new URL("/assets/compressor-worker.js", location.origin);
+  return compressImage(file, { workerUrl });
+}
+```

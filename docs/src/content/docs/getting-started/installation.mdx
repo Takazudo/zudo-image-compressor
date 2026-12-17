@@ -1,0 +1,19 @@
+---
+title: "Installation and Vite"
+description: "Prepare an ESM client and check browser support."
+sidebar_position: 1
+---
+
+## Before installing
+
+This guide follows [draft #9](https://github.com/Takazudo/zudo-image-compressor/pull/9). Wait for a verified npm release. After release, replace VERSION with the exact reviewed version.
+
+```sh
+npm install --save-exact @takazudo/zudo-image-compressor@VERSION
+```
+
+## Browser entry
+
+Import from the package root in Vite. SSR can import the module. Call it only in a browser event handler. Test the production build under your real base path and serve its lazy chunks alongside the app. The default mode needs no CDN or Vite alias.
+
+Use module workers and WebAssembly. PNG needs DecompressionStream. JPEG needs createImageBitmap and OffscreenCanvas in a worker. Check [worker policy](/docs/reference/workers/) before shipping.
