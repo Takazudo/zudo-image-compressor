@@ -108,7 +108,16 @@ export function authority(api, id, inputs, sha, event) {
   assert.equal(inputs.control, sha);
   if (inputs.mode === "publish") assert.equal(inputs.source, sha);
   assert.deepEqual(event.inputs, inputs);
-  assert.equal(event.ref, "main");
+  assert(["main", "refs/heads/main"].includes(event.ref));
+  const run = dispatch(api, id, sha);
+  assert.equal(event.repository.id, run.repository.id);
+  assert.equal(event.repository.full_name, repo);
+  assert.equal(event.repository.owner.id, 128233);
+  assert.equal(event.sender.id, run.actor.id);
+  assert.equal(event.sender.login, run.actor.login);
+  assert.equal(event.sender.type, "User");
+}
+export function dispatch(api, id, sha) {
   const run = api("/actions/runs/" + id);
   assert.equal(String(run.id), id);
   assert(
@@ -118,18 +127,15 @@ export function authority(api, id, inputs, sha, event) {
       run.path === workflow &&
       run.run_attempt === 1,
   );
-  for (const repository of [
-    event.repository,
-    run.repository,
-    run.head_repository,
-  ]) {
+  for (const repository of [run.repository, run.head_repository]) {
     assert.equal(repository.id, 1500327437);
     assert.equal(repository.full_name, repo);
     assert.equal(repository.owner.id, 128233);
   }
-  for (const user of [event.sender, run.actor, run.triggering_actor]) {
+  for (const user of [run.actor, run.triggering_actor]) {
     assert.equal(user.type, "User");
     assert.equal(user.login, "Takazudo");
     assert.equal(user.id, 128233);
   }
+  return run;
 }

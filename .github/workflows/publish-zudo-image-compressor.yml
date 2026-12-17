@@ -67,14 +67,13 @@ jobs:
         with:
           node-version: '24.19.0'
           package-manager-cache: false
-      - name: Check owner dispatch and enforce live hold
+      - name: Verify authenticated dispatch and deployment protections
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release/gate.mjs policy
   recover:
     needs: policy
     if: inputs.mode == 'resume' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'
-    environment: release-recovery
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

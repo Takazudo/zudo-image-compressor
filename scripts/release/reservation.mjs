@@ -1,4 +1,4 @@
-// Staged behind an unconditional deployment hold. Inputs must come from the owner, source, CI and rehearsal gates.
+// Inputs must come from the owner, source, CI and rehearsal gates.
 // One workflow dispatch has one immutable version and only attempt 1 is eligible.
 import assert from "node:assert/strict";
 import { channel, hash, name, repo, workflow } from "./policy.mjs";
@@ -112,4 +112,13 @@ export async function reserve(token, facts, archive) {
 export async function verifyReservation(token, facts, archive, needs) {
   assert.equal(needs.result, "success");
   await readback(token, receipt(facts, archive), needs.outputs.claim);
+}
+
+// Reconstruct the original publication independently of the recovery run.
+// This returns evidence only and never produces a live job dependency.
+export async function verifyOriginal(token, facts, archive) {
+  const expected = receipt(facts, archive);
+  const ref = await api(token, "ref/tags/" + expected.tag);
+  await readback(token, expected, ref.object.sha);
+  return ref.object.sha;
 }

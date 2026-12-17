@@ -72,7 +72,13 @@ if (!opts.version) {
 const v = choose(base, opts.version, opts["confirm-major"]);
 if (pack) available(pack, v);
 assert(
-  !git("ls-remote", "origin", "refs/tags/v" + v, "refs/heads/release/v" + v),
+  !git(
+    "ls-remote",
+    "origin",
+    "refs/tags/v" + v,
+    "refs/tags/release-attempt/v" + v,
+    "refs/heads/release/v" + v,
+  ),
 );
 const notes = readFileSync(opts.notes, "utf8").trim();
 assert(notes && !/^## /m.test(notes));
@@ -93,8 +99,8 @@ writeFileSync(
     v +
     "\n\n" +
     notes +
-    "\n\n" +
-    changelog.slice(12).trimStart(),
+    (changelog.slice(12).trim() ? "\n\n" + changelog.slice(12).trim() : "") +
+    "\n",
 );
 source(v);
 console.log(

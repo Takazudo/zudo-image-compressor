@@ -16,9 +16,9 @@ import {
   registry,
   channel,
 } from "./policy.mjs";
-import { reserve, verifyReservation } from "./reservation.mjs";
+import { reserve, verifyReservation, verifyOriginal } from "./reservation.mjs";
 import { requireDeploymentPolicy } from "./environments.mjs";
-import { acceptedTree, ci, authority } from "./binding.mjs";
+import { acceptedTree, ci, authority, dispatch } from "./binding.mjs";
 import { smoke } from "./smoke.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 const {
@@ -188,13 +188,48 @@ async function verify(bytes) {
   }
   const dist = published(pack, v, bytes, approved);
   assert((await get(dist.tarball.slice(registry.length), true)).equals(bytes));
-  provenance(
+  const originalRun = provenance(
     await get(dist.attestations.url.slice(registry.length)),
     bytes,
     sha,
     v,
   );
+  if (mode === "publish") assert.equal(String(originalRun), id);
   report("Verified " + dist.integrity + " " + dist.attestations.url);
+  return originalRun;
+}
+const releaseURL = url + "/releases/tag/" + tag;
+const body = notes + "\n\nSource " + sha + "\n\nSHA-256 " + digest;
+function verifyRelease() {
+  const release = api("/releases/tags/" + tag);
+  assert(
+    release.draft === false &&
+      release.name === tag &&
+      release.tag_name === tag &&
+      release.prerelease === (distTag === "next") &&
+      release.body.replaceAll("\r\n", "\n") === body &&
+      release.html_url === releaseURL,
+  );
+  report(releaseURL + " https://www.npmjs.com/package/" + name + "/v/" + v);
+}
+function verifyClaimJob(facts) {
+  const page = api(
+    "/actions/runs/" + facts.run + "/attempts/1/jobs?per_page=100",
+  );
+  assert.equal(page.total_count, page.jobs.length);
+  const claims = page.jobs.filter(
+    (job) => job.name === "Reserve release attempt",
+  );
+  assert.equal(claims.length, 1);
+  const [job] = claims;
+  assert(
+    job.run_id === facts.run &&
+      job.run_attempt === 1 &&
+      job.head_sha === sha &&
+      job.status === "completed" &&
+      job.conclusion === "success",
+    "Unverified claim job",
+  );
 }
 async function before() {
   const pack = await record(mode === "dry-run");
@@ -215,13 +250,32 @@ if (step === "policy") {
 } else if (step === "recover") {
   assert.equal(mode, "resume");
   ownerRequest();
-  checkSource();
+  const facts = checkSource();
   const original = await get(
     "/" + name + "/-/zudo-image-compressor-" + v + ".tgz",
     true,
   );
   assert.equal(hash(original), digest, "Registry bytes differ from rehearsal");
-  await verify(original);
+  const run = await verify(original);
+  assert.notEqual(String(run), id);
+  const publishedRun = dispatch(api, String(run), sha);
+  assert.equal(
+    publishedRun.display_title,
+    "Release publish " + v + " PR " + pr,
+  );
+  const originalFacts = { ...facts, operation: "publish", control: sha, run };
+  verifyClaimJob(originalFacts);
+  const oid = await verifyOriginal(
+    process.env.GH_TOKEN,
+    originalFacts,
+    original,
+  );
+  report("Original claim " + oid + " " + runLink(run));
+  assert(
+    tagState(),
+    "Missing final version tag. Reconcile without resubmission.",
+  );
+  verifyRelease();
   writeFileSync(file, original, { flag: "wx" });
   report("Recovered approved bytes from npm for " + sha + " at " + digest);
 } else {
@@ -259,33 +313,20 @@ if (step === "policy") {
       const facts = checkSource();
       await before();
       main();
+      requireDeploymentPolicy();
       if (step === "claim") {
-        requireDeploymentPolicy();
         const oid = await reserve(process.env.GH_TOKEN, facts, bytes);
         appendFileSync(process.env.GITHUB_OUTPUT, "claim=" + oid + "\n");
         break;
       }
       const needs = JSON.parse(process.env.CLAIM_JOB);
-      const page = api("/actions/runs/" + id + "/attempts/1/jobs?per_page=100");
-      assert.equal(page.total_count, page.jobs.length);
-      const claims = page.jobs.filter(
-        (job) => job.name === "Reserve release attempt",
-      );
-      assert.equal(claims.length, 1);
-      const [job] = claims;
-      assert(
-        job.run_id === facts.run &&
-          job.run_attempt === 1 &&
-          job.head_sha === sha &&
-          job.status === "completed" &&
-          job.conclusion === "success",
-        "Unverified claim job",
-      );
+      verifyClaimJob(facts);
       await verifyReservation(process.env.GH_TOKEN, facts, bytes, needs);
       main();
-      throw Error(
-        "Submission blocked pending atomic provider claim and authoritative readback",
-      );
+      assert.equal(process.env.GITHUB_ACTIONS, "true");
+      assert(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+      appendFileSync(process.env.GITHUB_OUTPUT, "channel=" + distTag + "\n");
+      break;
     }
     case "readback":
       assert.notEqual(mode, "dry-run");
@@ -315,8 +356,6 @@ if (step === "policy") {
       const ref = api("/git/ref/tags/" + tag);
       assert.equal(ref.object.type, "commit");
       assert.equal(ref.object.sha, sha);
-      const releaseURL = url + "/releases/tag/" + tag;
-      const body = notes + "\n\nSource " + sha + "\n\nSHA-256 " + actual;
       const releases = JSON.parse(
         gh(
           "api",
@@ -342,15 +381,7 @@ if (step === "policy") {
           body,
           ...(distTag === "next" ? ["--prerelease"] : []),
         );
-      const release = api("/releases/tags/" + tag);
-      assert(
-        !release.draft &&
-          release.tag_name === tag &&
-          release.prerelease === (distTag === "next") &&
-          release.body.replaceAll("\r\n", "\n") === body &&
-          release.html_url === releaseURL,
-      );
-      report(releaseURL + " https://www.npmjs.com/package/" + name + "/v/" + v);
+      verifyRelease();
       break;
     }
     default:
