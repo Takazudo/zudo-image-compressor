@@ -11,6 +11,7 @@ on:
       version: { description: Exact version, type: string, required: true }
       pr: { description: Merged release PR number, type: string, required: true }
       source: { description: Accepted main SHA, type: string, required: true }
+      control: { description: Exact current main workflow SHA for publish or resume, type: string }
       rehearsal: { description: Successful dry-run ID, type: string }
       digest: { description: Approved archive SHA-256, type: string }
 concurrency:
@@ -21,6 +22,7 @@ env:
   VERSION: ${{ inputs.version }}
   PR: ${{ inputs.pr }}
   SOURCE: ${{ inputs.source }}
+  CONTROL: ${{ inputs.control }}
   MODE: ${{ inputs.mode }}
   REHEARSAL: ${{ inputs.rehearsal }}
   APPROVED: ${{ inputs.digest }}
@@ -59,15 +61,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
           package-manager-cache: false
-      - name: Require both protected environments and explicit bypass evidence
+      - name: Check owner dispatch and enforce live hold
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node --input-type=module -e 'import { requireDeploymentPolicy } from "./scripts/release/environments.mjs"; requireDeploymentPolicy()'
+        run: node scripts/release/gate.mjs policy
   recover:
     needs: policy
     if: inputs.mode == 'resume' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'

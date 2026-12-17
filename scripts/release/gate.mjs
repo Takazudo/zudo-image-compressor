@@ -16,6 +16,7 @@ import {
   registry,
   channel,
 } from "./policy.mjs";
+import { requireDeploymentPolicy } from "./environments.mjs";
 import { acceptedTree, ci, authority } from "./binding.mjs";
 import { smoke } from "./smoke.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -70,6 +71,24 @@ if (mode !== "dry-run") {
   assert.match(dry, /^[1-9]\d*$/);
   assert.match(digest, /^[a-f0-9]{64}$/);
 }
+function ownerRequest() {
+  assert.equal(process.env.GITHUB_WORKFLOW_SHA, GITHUB_SHA);
+  authority(
+    api,
+    id,
+    {
+      mode,
+      version: v,
+      pr,
+      source: sha,
+      rehearsal: dry,
+      digest,
+      control: process.env.CONTROL,
+    },
+    GITHUB_SHA,
+    JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")),
+  );
+}
 function main() {
   assert.equal(api("/commits/main").sha, GITHUB_SHA, "Main advanced");
 }
@@ -104,7 +123,9 @@ function checkSource() {
   if (mode !== "dry-run") {
     const run = api("/actions/runs/" + dry);
     assert(
-      run.event === "workflow_dispatch" &&
+      String(run.id) === dry &&
+        run.status === "completed" &&
+        run.event === "workflow_dispatch" &&
         run.path === workflow &&
         run.head_sha === sha &&
         run.head_branch === "main" &&
@@ -160,13 +181,17 @@ async function before() {
       "Registry returned 404. Registration required before live dispatch.",
     );
 }
-if (step === "admit") {
+if (step === "policy") {
+  ownerRequest();
+  main();
+  requireDeploymentPolicy();
+} else if (step === "admit") {
   checkSource();
   assert.notEqual(mode, "resume");
   await before();
 } else if (step === "recover") {
   assert.equal(mode, "resume");
-  authority(api, id, mode, GITHUB_SHA);
+  ownerRequest();
   checkSource();
   const original = await get(
     "/" + name + "/-/zudo-image-compressor-" + v + ".tgz",
@@ -203,11 +228,12 @@ if (step === "admit") {
     case "submit":
       assert.equal(mode, "publish");
       checkSource();
-      authority(api, id, mode, GITHUB_SHA);
+      ownerRequest();
       await before();
       main();
-      appendFileSync(process.env.GITHUB_OUTPUT, "channel=" + distTag + "\n");
-      break;
+      throw Error(
+        "Submission blocked pending atomic provider claim and authoritative readback",
+      );
     case "readback":
       assert.notEqual(mode, "dry-run");
       for (let attempt = 1; ; attempt++) {
@@ -230,7 +256,7 @@ if (step === "admit") {
       assert.notEqual(mode, "dry-run");
       await verify(bytes);
       checkSource();
-      authority(api, id, mode, GITHUB_SHA);
+      ownerRequest();
       if (!tagState())
         api("/git/refs", "-f", "ref=refs/tags/" + tag, "-f", "sha=" + sha);
       const ref = api("/git/ref/tags/" + tag);
