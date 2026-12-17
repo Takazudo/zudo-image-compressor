@@ -30,7 +30,10 @@
     "fast-png": "8.0.0",
     "fflate": "0.8.4",
     "iobuffer": "6.0.2",
+    "playwright": "1.66.0",
     "prettier": "3.8.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "webpack": "5.113.0"
   }
 }

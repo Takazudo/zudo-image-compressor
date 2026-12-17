@@ -1,0 +1,287 @@
+import { execFileSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import assert from "node:assert/strict";
+import { build, createServer as viteServer } from "vite";
+import webpack from "webpack";
+import { chromium, firefox, webkit } from "playwright";
+
+const root = mkdtempSync(join(tmpdir(), "consumer-"));
+const pkg = JSON.parse(readFileSync("package.json"));
+const run = (cmd, args, cwd = root) =>
+  execFileSync(cmd, args, { cwd, encoding: "utf8" });
+const put = (file, data) => writeFileSync(join(root, file), data);
+const fixtures = (mode) =>
+  console.log(run("python3", [resolve("test/fixtures.py"), root, mode]));
+const base = "/nested/app/";
+const entry =
+  "import {compressImage} from " +
+  JSON.stringify(pkg.name) +
+  "; window.compress=compressImage";
+const pageHTML = '<script type="module" src="./app.js"></script>';
+const out = join(root, "dist");
+const serve = createServer((req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  const path = url.pathname.slice(base.length) || "index.html";
+  if (!url.pathname.startsWith(base) || path.includes(".."))
+    return res.writeHead(404).end();
+  const policy = url.searchParams.get("policy");
+  const workers =
+    policy === "deny"
+      ? "'none'"
+      : policy === "external"
+        ? "'self'"
+        : "'self' blob:";
+  const scripts = policy === "wasm" ? "'self'" : "'self' 'wasm-unsafe-eval'";
+  res.setHeader(
+    "Content-Security-Policy",
+    `worker-src ${workers}; script-src ${scripts}`,
+  );
+  res.setHeader(
+    "Content-Type",
+    path.endsWith("html") ? "text/html" : "text/javascript",
+  );
+  try {
+    res.end(readFileSync(join(out, path)));
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+async function request(page, name, mode = "default") {
+  const src = readFileSync(join(root, name)).toString("base64");
+  const result = await page.evaluate(
+    async ({ src, mode }) => {
+      const input = new File(
+        [Uint8Array.from(atob(src), (c) => c.charCodeAt(0))],
+        "wrong.gif",
+        { type: "image/gif" },
+      );
+      const start = performance.now();
+      try {
+        const options =
+          mode === "external"
+            ? { workerUrl: new URL("worker.js", location.href) }
+            : {};
+        const r = await window.compress(input, options);
+        const ms = performance.now() - start;
+        const { blob, ...rest } = r;
+        return {
+          ...rest,
+          ms,
+          identity: blob === input,
+          bytes: r.compressed
+            ? Array.from(new Uint8Array(await blob.arrayBuffer()))
+            : [],
+        };
+      } catch (e) {
+        return { error: e.code || String(e) };
+      }
+    },
+    { src, mode },
+  );
+  return result;
+}
+async function suite(browser, url, full) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", (e) => console.warn(e.message));
+  await page.route("**/*", (route) =>
+    route.request().url().startsWith(url) ||
+    route.request().url().startsWith("blob:")
+      ? route.continue()
+      : route.abort(),
+  );
+  async function visit(policy = "default") {
+    await page.goto(url + "?policy=" + policy);
+    await page.waitForFunction(() => !!window.compress);
+  }
+  await visit();
+  const files = full
+    ? readdirSync(root).filter(
+        (n) =>
+          /\.(png|jpg|bad)$/.test(n) &&
+          n !== "small.jpg" &&
+          (n !== "limit.png" || process.env.LIMIT),
+      )
+    : ["rgba6.png"];
+  const times = [];
+  for (const name of files) {
+    const r = await request(page, name);
+    if (name.endsWith(".bad")) {
+      const expected = name.includes("-")
+        ? name.split("-")[0]
+        : "INVALID_IMAGE";
+      assert.equal(r.error, expected, name);
+      continue;
+    }
+    assert.equal(r.error, undefined, name);
+    assert.equal(r.originalSize, readFileSync(join(root, name)).length);
+    if (name === "small.png") {
+      assert.equal(r.identity, true, name);
+      assert.equal(r.mimeType, "image/png");
+      assert.equal(r.originalSize, r.size);
+      assert.equal(r.compressed, false);
+      continue;
+    }
+    assert.ok(
+      r.compressed &&
+        r.size < r.originalSize &&
+        r.size === r.bytes.length &&
+        r.mimeType === "image/webp",
+      name,
+    );
+    if (/^(rgba|photo)/.test(name))
+      assert.deepEqual(
+        [r.width, r.height],
+        /[5-8]\./.test(name) ? [48, 96] : [96, 48],
+        name,
+      );
+    put(name + ".webp", Buffer.from(r.bytes));
+    times.push(r.ms);
+    if (name === "limit.png") console.log("8MP", r.ms);
+  }
+  console.log(
+    "checks",
+    files.length,
+    "first ms",
+    times[0],
+    "median",
+    times.toSorted((a, b) => a - b)[Math.floor(times.length / 2)],
+  );
+  if (full) fixtures("verify");
+  await visit("external");
+  assert.equal(
+    (await request(page, "rgba1.png", "external")).compressed,
+    true,
+    "external worker",
+  );
+  if (full) {
+    await visit("deny");
+    assert.equal((await request(page, "rgba1.png")).error, "WORKER_FAILED");
+    await visit("wasm");
+    assert.equal((await request(page, "rgba1.png")).error, "WASM_FAILED");
+    await visit();
+    const limit = readFileSync(join(root, "limit.png")).toString("base64");
+    assert.equal(
+      await page.evaluate(async (s) => {
+        const ctrl = new AbortController();
+        const input = new Blob([
+          Uint8Array.from(atob(s), (c) => c.charCodeAt(0)),
+        ]);
+        const task = window.compress(input, { signal: ctrl.signal });
+        setTimeout(() => ctrl.abort("cancelled"), 20);
+        return task.then(
+          () => false,
+          (e) => e,
+        );
+      }, limit),
+      "cancelled",
+    );
+    assert.equal((await request(page, "rgba1.png")).compressed, true);
+  }
+  await page.close();
+}
+let dev;
+try {
+  const [pack] = JSON.parse(
+    run("npm", ["pack", "--json", "--pack-destination", root], process.cwd()),
+  );
+  console.log("packed/unpacked", pack.size, pack.unpackedSize);
+  assert.deepEqual(pack.files.map((x) => x.path).sort(), [
+    "LICENSE",
+    "README.md",
+    "THIRD_PARTY_NOTICES",
+    "dist/index.d.ts",
+    "dist/index.js",
+    "dist/source.js",
+    "dist/worker.js",
+    "package.json",
+  ]);
+  assert.deepEqual(Object.keys(pkg.exports), [".", "./worker.js"]);
+  put("package.json", JSON.stringify({ private: true, type: "module" }));
+  run("npm", [
+    "install",
+    "--offline",
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+    "./" + pack.filename,
+  ]);
+  run("node", [
+    "--input-type=module",
+    "-e",
+    `import {compressImage} from '${pkg.name}'; if(typeof compressImage!=='function')throw Error()`,
+  ]);
+  put("app.js", entry);
+  put("index.html", pageHTML);
+  mkdirSync(join(root, "public"));
+  const worker = run("node", [
+    "-p",
+    `require.resolve('${pkg.name}/worker.js')`,
+  ]).trim();
+  copyFileSync(worker, join(root, "public/worker.js"));
+  fixtures("generate");
+  await build({ root, base, logLevel: "warn" });
+  await new Promise((ok) => serve.listen(0, "127.0.0.1", ok));
+  const url = "http://127.0.0.1:" + serve.address().port + base;
+  for (const engine of [chromium, firefox, webkit]) {
+    if (process.env.ENGINE && process.env.ENGINE !== engine.name()) continue;
+    const b = await engine.launch(
+      engine === chromium ? { executablePath: process.env.CHROMIUM } : {},
+    );
+    try {
+      console.log("Vite production", engine.name(), b.version());
+      await suite(b, url, true);
+      if (engine !== chromium) continue;
+      console.log("Vite dev");
+      dev = await viteServer({
+        root,
+        base,
+        server: { host: "127.0.0.1", port: 0 },
+        logLevel: "warn",
+      });
+      await dev.listen();
+      await suite(b, dev.resolvedUrls.local[0], false);
+      await dev.close();
+      dev = null;
+      console.log("webpack production");
+      await new Promise((ok, fail) =>
+        webpack(
+          {
+            context: root,
+            mode: "production",
+            entry: "./app.js",
+            output: { path: out, filename: "app.js", publicPath: base },
+          },
+          (err, stats) =>
+            err || stats.hasErrors()
+              ? fail(err || Error(stats.toString()))
+              : ok(),
+        ),
+      );
+      put("dist/index.html", pageHTML);
+      await suite(b, url, false);
+      console.log("native ESM");
+      for (const file of ["index.js", "source.js"])
+        copyFileSync(join(worker, "..", file), join(out, file));
+      put("dist/app.js", entry.replace(pkg.name, "./index.js"));
+      await suite(b, url, false);
+    } finally {
+      await b.close();
+    }
+  }
+} finally {
+  serve.close();
+  await dev?.close();
+  rmSync(root, { recursive: true, force: true });
+}
