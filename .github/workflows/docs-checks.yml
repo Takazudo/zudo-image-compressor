@@ -25,7 +25,8 @@ jobs:
           node-version: 26.15.0
           package-manager-cache: false
       - run: npm ci --ignore-scripts
-      - run: node --test scripts/admit.test.js
+      - run: node --test scripts/admit.test.js scripts/rollout.test.js
+      - run: python3 -B scripts/test_archive.py
       - run: npm run validate
       - name: Check locale destinations and local image compression
         run: CHROME_BIN="$(command -v google-chrome)" npm run check:browser

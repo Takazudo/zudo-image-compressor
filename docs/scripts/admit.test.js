@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { admit, checks, source } from "./admit.js";
+import { admit, checks, source, repeat } from "./admit.js";
 
 const sha = "a".repeat(40);
 const digest = "b".repeat(64);
@@ -67,4 +67,14 @@ test("refuse timeout, API error and main advancing during admission", async () =
     if (path.includes("artifacts")) g.main.commit.sha = "f".repeat(40);
     return g.read(path);
   }), /main changed/);
+});
+
+test("repeat the entire admission including Package CI identity", async () => {
+  const f = fixture();
+  const initial = await admit(sha, digest, f.read);
+  await repeat(initial, sha, digest, f.read);
+  for (const field of Object.keys(initial)) {
+    await assert.rejects(repeat({ ...initial, [field]: field === "pkg" ? 99 : "changed" }, sha, digest, f.read),
+      /admission changed/);
+  }
 });

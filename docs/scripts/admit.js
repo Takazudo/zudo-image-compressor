@@ -103,9 +103,17 @@ export async function admit(sha, digest, read = get) {
   return { docs, pkg, artifact: artifact.id, zip: artifact.digest, digest };
 }
 
+export async function repeat(expected, sha, digest, read = get) {
+  const actual = await admit(sha, digest, read);
+  assert.deepEqual(actual, expected, "admission changed");
+}
+
 if (import.meta.main) {
   const sha = source(process.env, execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim());
   const digest = createHash("sha256").update(readFileSync(process.argv[2])).digest("hex");
-  const result = await admit(sha, digest);
-  for (const [key, value] of Object.entries(result)) console.log(key + "=" + value);
+  if (process.env.ADMISSION) {
+    await repeat(JSON.parse(process.env.ADMISSION), sha, digest);
+  } else {
+    console.log("record=" + JSON.stringify(await admit(sha, digest)));
+  }
 }
