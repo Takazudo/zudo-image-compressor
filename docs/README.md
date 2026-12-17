@@ -5,6 +5,7 @@ Generated with create-zudo-doc 17.0.2. Run these commands in docs/ with Node 26.
 ```sh
 npm ci --ignore-scripts
 npm run validate
+CHROME_BIN="$(command -v google-chrome)" npm run check:browser
 npm run dev
 ```
 

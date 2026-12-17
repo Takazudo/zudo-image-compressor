@@ -14,7 +14,8 @@
     "check:links": "node scripts/check-links.js --strict-broken --strict-anchors",
     "check:images": "zudo-doc check images",
     "check:html": "html-validate \"dist/**/*.html\"",
-    "validate": "npm run build && npm run check && node scripts/parity.js && npm run check:links && npm run check:images && npm run check:html"
+    "validate": "npm run build && npm run check && node scripts/parity.js && npm run check:links && npm run check:images && npm run check:html",
+    "check:browser": "node scripts/browser.js"
   },
   "dependencies": {
     "@takazudo/zfb": "9.1.0",
@@ -30,6 +31,7 @@
     "@types/node": "26.6.12",
     "cf": "1.1.0",
     "html-validate": "11.29.0",
+    "playwright": "1.66.0",
     "pnpm": "11.25.0",
     "typescript": "7.0.2"
   }

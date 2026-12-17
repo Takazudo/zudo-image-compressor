@@ -14,6 +14,6 @@ npm install --save-exact @takazudo/zudo-image-compressor@VERSION
 
 ## ブラウザーでの実行
 
-Vite ではパッケージのルートからインポートします。SSR でも読み込めますが、呼び出しはブラウザーのイベント処理内に限ります。本番のベースパスでビルド結果を確認し、遅延読み込み用のチャンクも配信します。標準設定では CDN やエイリアスは不要です。
+Vite ではパッケージのルートからインポートします。SSR でも読み込めますが、compressImage はブラウザー環境でのみ呼び出してください。例えばファイル選択後に実行できます。本番のベースパスでビルド結果を確認し、遅延読み込み用のチャンクも配信します。標準設定では CDN やエイリアスは不要です。
 
 モジュールワーカーと WebAssembly が必要です。PNG には DecompressionStream、JPEG にはワーカー内で使える createImageBitmap と OffscreenCanvas が必要です。[配信ポリシー](/ja/docs/reference/workers/) も確認してください。

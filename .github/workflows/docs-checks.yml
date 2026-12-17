@@ -26,3 +26,5 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm run validate
+      - name: Check locale destinations and disabled pre-release example
+        run: CHROME_BIN="$(command -v google-chrome)" npm run check:browser
