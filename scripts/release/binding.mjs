@@ -100,11 +100,17 @@ export function ci(run, event, pull, sha) {
   }
 }
 
-export function authority(api, id, mode, sha) {
-  assert(["publish", "resume"].includes(mode));
-  const expected = mode === "publish" ? "npm-release" : "release-recovery";
-  const path = "/actions/runs/" + id;
-  const run = api(path);
+// Authenticate a dispatch on a trusted runner. This cannot consume a release.
+export function authority(api, id, inputs, sha, event) {
+  assert.match(id, /^[1-9]\d*$/);
+  assert.match(sha, /^[a-f0-9]{40}$/);
+  assert(["publish", "resume"].includes(inputs.mode));
+  assert.equal(inputs.control, sha);
+  if (inputs.mode === "publish") assert.equal(inputs.source, sha);
+  assert.deepEqual(event.inputs, inputs);
+  assert.equal(event.ref, "main");
+  const run = api("/actions/runs/" + id);
+  assert.equal(String(run.id), id);
   assert(
     run.head_sha === sha &&
       run.head_branch === "main" &&
@@ -112,17 +118,18 @@ export function authority(api, id, mode, sha) {
       run.path === workflow &&
       run.run_attempt === 1,
   );
-  const actors = [run.actor.id, run.triggering_actor.id];
-  assert(actors.every(Number.isSafeInteger));
-  const approvals = api(path + "/approvals").filter((a) =>
-    a.environments.some((e) => e.name === expected),
-  );
-  assert(
-    approvals.length === 1 &&
-      approvals[0].state === "approved" &&
-      approvals[0].user.type === "User" &&
-      Number.isSafeInteger(approvals[0].user.id) &&
-      !actors.includes(approvals[0].user.id),
-    "Missing independent approval for " + expected,
-  );
+  for (const repository of [
+    event.repository,
+    run.repository,
+    run.head_repository,
+  ]) {
+    assert.equal(repository.id, 1500327437);
+    assert.equal(repository.full_name, repo);
+    assert.equal(repository.owner.id, 128233);
+  }
+  for (const user of [event.sender, run.actor, run.triggering_actor]) {
+    assert.equal(user.type, "User");
+    assert.equal(user.login, "Takazudo");
+    assert.equal(user.id, 128233);
+  }
 }

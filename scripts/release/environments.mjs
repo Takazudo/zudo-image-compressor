@@ -30,18 +30,9 @@ export function inspectPolicies(request = read) {
     assert.equal(env.deployment_branch_policy.custom_branch_policies, true);
     assert.equal(env.deployment_branch_policy.protected_branches, false);
 
-    const rules = env.protection_rules.filter(
-      (r) => r.type === "required_reviewers",
-    );
-    assert.equal(rules.length, 1);
-    const [rule] = rules;
-    assert.equal(rule.prevent_self_review, true);
-    assert(Array.isArray(rule.reviewers) && rule.reviewers.length > 0);
-    for (const { type, reviewer } of rule.reviewers) {
-      assert(["User", "Team"].includes(type));
-      assert(Number.isSafeInteger(reviewer.id) && reviewer.id > 0);
-      if (type === "User") assert.equal(reviewer.type, "User");
-    }
+    // An exact branch restriction is required. Never override a reviewer rule.
+    assert(Array.isArray(env.protection_rules));
+    assert(env.protection_rules.every((rule) => rule.type === "branch_policy"));
 
     const pages = request(
       path + "/deployment-branch-policies?per_page=100",
@@ -63,10 +54,8 @@ export function inspectPolicies(request = read) {
 export function requireDeploymentPolicy(request = read) {
   const ids = inspectPolicies(request);
   assert.notEqual(ids[0], ids[1]);
-  // Neither the 2026-03-10 environment schema nor GraphQL exposes the
-  // administrator-bypass switch. No undocumented response key, dispatch
-  // input or repository variable is evidence that bypass is disabled.
+  // No REST bypass flag or local fixture can satisfy this hold.
   throw Error(
-    "Deployment blocked: GitHub cannot attest disabled administrator bypass for both environments. See RELEASE.md.",
+    "Deployment blocked: effective protections and durable provider claim unverified",
   );
 }

@@ -250,38 +250,74 @@ with tarfile.open('bad.tgz','w:gz') as tar:
     assert.throws(() => check("bad.tgz", "--list"));
   }
 });
-test("live authority rejects absent, self, bypass, wrong environment and workflow", () => {
+const owner = { id: 128233, login: "Takazudo", type: "User" };
+const repository = { id: 1500327437, full_name: repo, owner };
+const dispatch = {
+  id: 43,
+  repository,
+  head_repository: repository,
+  actor: owner,
+  triggering_actor: owner,
+};
+test("only a first-attempt owner dispatch binds the exact main workflow and request", () => {
+  const sha = "a".repeat(40);
+  const inputs = {
+    mode: "publish",
+    version: v,
+    pr: "3",
+    source: sha,
+    control: sha,
+    rehearsal: "42",
+    digest: "b".repeat(64),
+  };
   const run = {
+    ...dispatch,
     path: workflow,
-    head_sha: "main-sha",
+    head_sha: sha,
     head_branch: "main",
     event: "workflow_dispatch",
     run_attempt: 1,
-    actor: { id: 5 },
-    triggering_actor: { id: 6 },
   };
-  const reject = (reviews, patch = {}) =>
-    assert.throws(() =>
-      authority(
-        (path) =>
-          path.endsWith("/approvals") ? reviews : { ...run, ...patch },
-        "12",
-        "publish",
-        "main-sha",
-      ),
+  const event = { sender: owner, repository, inputs, ref: "main" };
+  const check = (patch = {}, payload = {}, request = inputs) =>
+    authority(
+      (path) => {
+        assert.equal(path, "/actions/runs/43");
+        return { ...run, ...patch };
+      },
+      "43",
+      request,
+      sha,
+      { ...event, ...payload },
     );
-  const review = {
-    environments: [{ name: "npm-release" }],
-    state: "approved",
-    user: { id: 7, type: "User" },
-  };
-  reject([]);
-  reject([review], { path: "untrusted.yml" });
-  reject([review], { head_branch: "other" });
-  reject([review], { head_sha: "wrong" });
-  reject([{ ...review, state: "bypassed" }]);
-  reject([{ ...review, environments: [{ name: "release-recovery" }] }]);
-  for (const id of [5, 6]) reject([{ ...review, user: { id, type: "User" } }]);
+  check();
+  for (const patch of [
+    { id: 44 },
+    { actor: { ...owner, id: 7 } },
+    { triggering_actor: { ...owner, type: "Bot" } },
+    { actor: { ...owner, login: "alternate" } },
+    { repository: { ...repository, id: 7 } },
+    { head_repository: { ...repository, owner: { id: 1 } } },
+    { run_attempt: 2 },
+    { event: "push" },
+    { path: "other.yml" },
+    { head_sha: "wrong" },
+    { head_branch: "other" },
+  ])
+    assert.throws(() => check(patch));
+  for (const payload of [
+    { ref: "other" },
+    { sender: { ...owner, id: 7 } },
+    { inputs: { ...inputs, override: true } },
+    ...Object.keys(inputs).map((key) => ({
+      inputs: { ...inputs, [key]: "changed" },
+    })),
+  ])
+    assert.throws(() => check({}, payload));
+  for (const key of ["control", "source"]) {
+    const changed = { ...inputs, [key]: "c".repeat(40) };
+    assert.throws(() => check({}, { inputs: changed }, changed));
+  }
 });
 test("no automatic trigger, local submission or resume publication", () => {
   const yaml = readFileSync(workflow, "utf8");
@@ -295,7 +331,17 @@ test("no automatic trigger, local submission or resume publication", () => {
     yaml,
     /recover:\n    needs: policy[\s\S]*?environment: release-recovery/,
   );
-  assert.match(yaml, /requireDeploymentPolicy\(\)/);
+  assert.match(yaml, /run: node scripts\/release\/gate.mjs policy/);
+  const gate = readFileSync("scripts/release/gate.mjs", "utf8");
+  assert.match(
+    gate,
+    /step === "policy"[\s\S]*?ownerRequest\(\);\s*main\(\);\s*requireDeploymentPolicy\(\)/,
+  );
+  assert.match(
+    gate,
+    /case "submit":[\s\S]*?Submission blocked pending atomic provider claim/,
+  );
+  assert.doesNotMatch(gate, /channel=/);
   assert.equal(yaml.match(/id-token: write/g)?.length, 1);
   assert.equal(yaml.match(/npm publish /g)?.length, 1);
   assert.match(yaml, /--provenance --ignore-scripts --fetch-retries=0/);
@@ -370,7 +416,7 @@ test("real Git fixture binds admission and recovers only original registry bytes
     ["/pulls/3"]: pull,
     ["/commits/" + sha]: { sha, commit: { tree: { sha: tree } } },
     ["/git/matching-refs/tags/v" + v]: [],
-    ["/actions/runs/42"]: run,
+    ["/actions/runs/42"]: { ...run, id: 42, status: "completed" },
     ["/actions/runs/42/jobs?per_page=100"]: {
       jobs: [
         {
@@ -383,16 +429,8 @@ test("real Git fixture binds admission and recovers only original registry bytes
     ["/actions/runs/43"]: {
       ...run,
       head_sha: later,
-      actor: { id: 1 },
-      triggering_actor: { id: 1 },
+      ...dispatch,
     },
-    ["/actions/runs/43/approvals"]: [
-      {
-        state: "approved",
-        environments: [{ name: "release-recovery" }],
-        user: { id: 2, type: "User" },
-      },
-    ],
   };
   const ciPath = (event) =>
     "/actions/workflows/ci.yml/runs?event=" +
@@ -432,6 +470,8 @@ console.log(JSON.stringify(routes[url]))
     GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_RUN_ATTEMPT: "1",
     GITHUB_RUN_ID: "43",
+    GITHUB_EVENT_PATH: join(cwd, "event.json"),
+
     GITHUB_STEP_SUMMARY: join(cwd, "summary"),
     REHEARSAL: "42",
     APPROVED: hash(bytes),
@@ -440,22 +480,46 @@ console.log(JSON.stringify(routes[url]))
     SOURCE: sha,
     NODE_OPTIONS: "--import=" + join(cwd, "registry.mjs"),
   };
-  const call = (mode, patch = {}, change = () => {}) => {
+  const call = (mode, patch = {}, change = () => {}, step) => {
     const revision = mode === "resume" ? later : sha;
     const data = structuredClone(routes);
     data["/commits/main"] = { sha: revision };
     change(data);
     write("routes", JSON.stringify(data));
+    write(
+      "event.json",
+      JSON.stringify({
+        sender: owner,
+        repository,
+        ref: "main",
+        inputs: {
+          mode,
+          version: v,
+          pr: "3",
+          source: sha,
+          control: revision,
+          rehearsal: "42",
+          digest: hash(bytes),
+        },
+      }),
+    );
     execFileSync(
       process.execPath,
       [
         resolve("scripts/release/gate.mjs"),
-        mode === "resume" ? "recover" : "admit",
-        output,
+        step ?? (mode === "resume" ? "recover" : "admit"),
+        step === "submit" ? join(cwd, "candidate.tgz") : output,
       ],
       {
         cwd,
-        env: { ...env, GITHUB_SHA: revision, MODE: mode, ...patch },
+        env: {
+          ...env,
+          CONTROL: revision,
+          GITHUB_WORKFLOW_SHA: revision,
+          GITHUB_SHA: revision,
+          MODE: mode,
+          ...patch,
+        },
         stdio: "pipe",
       },
     );
@@ -463,7 +527,24 @@ console.log(JSON.stringify(routes[url]))
   git("switch", "--detach", "-q", sha);
   call("dry-run");
   call("publish");
+  write("candidate.tgz", bytes);
+  const submit = () =>
+    call(
+      "publish",
+      {},
+      (data) => {
+        data["/actions/runs/43"].head_sha = sha;
+      },
+      "submit",
+    );
+  assert.throws(submit, /Submission blocked pending atomic provider claim/);
+  write("candidate.tgz", "substitute");
+  assert.throws(submit, (error) =>
+    error.stderr.toString().includes("AssertionError"),
+  );
   for (const mutate of [
+    (data) => (data["/actions/runs/42"].id = 41),
+    (data) => (data["/actions/runs/42"].status = "queued"),
     (data) => (data["/commits/main"].sha = later),
     (data) => (data["/commits/" + sha].commit.tree.sha = "wrong"),
     (data) => (data["/pulls/3"].merge_commit_sha = "wrong"),
@@ -510,11 +591,8 @@ console.log(JSON.stringify(routes[url]))
   git("switch", "-q", "main");
   assert.throws(() => call("publish"));
   for (const mutate of [
-    (data) => (data["/actions/runs/43/approvals"] = []),
-    (data) => (data["/actions/runs/43/approvals"][0].user.id = 1),
-    (data) =>
-      (data["/actions/runs/43/approvals"][0].environments[0].name =
-        "npm-release"),
+    (data) => (data["/actions/runs/43"].actor = { ...owner, id: 7 }),
+    (data) => (data["/actions/runs/43"].triggering_actor = { ...owner, id: 7 }),
     (data) => (data["/actions/runs/42/jobs?per_page=100"].jobs = []),
     (data) =>
       (data["/git/matching-refs/tags/v" + v] = [
@@ -524,6 +602,7 @@ console.log(JSON.stringify(routes[url]))
     assert.throws(() => call("resume", {}, mutate));
   assert.throws(() => call("resume", { BAD: "1" }));
   assert.throws(() => call("resume", { APPROVED: "b".repeat(64) }));
+  assert.throws(() => call("resume", { GITHUB_WORKFLOW_SHA: sha }));
   call("resume");
   assert(readFileSync(output).equals(bytes));
 });
@@ -567,7 +646,7 @@ test("supplemental registry fields match when returned, installed metadata is st
   assert.throws(() => published(pack, v, Buffer.from("other bytes"), expected));
 });
 
-test("both environments require exact main only, complete pagination and independent review", async () => {
+test("both environments require exact main only, complete pagination and a live hold without reviewers", async () => {
   const { inspectPolicies, requireDeploymentPolicy } =
     await import("./environments.mjs");
   const scopes = ["npm-release", "release-recovery"];
@@ -582,13 +661,7 @@ test("both environments require exact main only, complete pagination and indepen
           custom_branch_policies: true,
           protected_branches: false,
         },
-        protection_rules: [
-          {
-            type: "required_reviewers",
-            prevent_self_review: true,
-            reviewers: [{ type: "User", reviewer: { id: 12, type: "User" } }],
-          },
-        ],
+        protection_rules: [{ type: "branch_policy" }],
       },
       pages: [structuredClone(page)],
     }));
@@ -615,10 +688,8 @@ test("both environments require exact main only, complete pagination and indepen
       (x) => (x.denied = true),
       (x) => (x.env = null),
       (x) => delete x.env.protection_rules,
-      (x) => (x.env.protection_rules[0].prevent_self_review = false),
-      (x) => delete x.env.protection_rules[0].prevent_self_review,
-      (x) => (x.env.protection_rules[0].reviewers = []),
-      (x) => (x.env.protection_rules[0].reviewers = [{}]),
+      (x) => x.env.protection_rules.push({ type: "required_reviewers" }),
+      (x) => x.env.protection_rules.push({ type: "unknown" }),
       (x) => (x.env.deployment_branch_policy.protected_branches = true),
       (x) => (x.env.deployment_branch_policy.custom_branch_policies = false),
       (x) => (x.pages = undefined),
@@ -649,7 +720,7 @@ test("both environments require exact main only, complete pagination and indepen
       for (const row of data) row.env.can_admins_bypass = value;
     assert.throws(
       () => requireDeploymentPolicy(read(data)),
-      /administrator bypass/,
+      /durable provider claim/,
     );
   }
 });
