@@ -65,9 +65,24 @@ export function metadata(pkg, v) {
   for (const field of ["preinstall", "install", "postinstall"])
     assert(!pkg.scripts?.[field]);
 }
-export function identity(pkg, approved) {
+export function identity(pkg, approved, { packument = false } = {}) {
   metadata(pkg, approved.version);
   metadata(approved, approved.version);
+  // npm may omit supplemental fields from its registry projection.
+  // The installed manifest is always compared without that exception.
+  for (const key of ["scripts", "engines", "typesVersions"]) {
+    if (packument && !Object.hasOwn(pkg, key)) continue;
+    const actual = pkg[key] === undefined ? {} : pkg[key];
+    const expected = approved[key] === undefined ? {} : approved[key];
+    assert.deepEqual(actual, expected, "Unexpected " + key);
+    if (key === "typesVersions") {
+      assert.equal(
+        JSON.stringify(actual),
+        JSON.stringify(expected),
+        "typesVersions resolution order changed",
+      );
+    }
+  }
   for (const key of [
     "name",
     "version",
@@ -183,7 +198,7 @@ export function published(pack, v, bytes, approved) {
   assert.equal(approved.version, v);
   assert.equal(pack["dist-tags"][channel(v)], v);
   const pkg = pack.versions[v];
-  identity(pkg, approved);
+  identity(pkg, approved, { packument: true });
   assert.equal(pkg.dist.integrity, "sha512-" + hash(bytes, "sha512", "base64"));
   assert.equal(
     pkg.dist.tarball,

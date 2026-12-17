@@ -295,7 +295,7 @@ test("no automatic trigger, local submission or resume publication", () => {
     yaml,
     /recover:\n    needs: policy[\s\S]*?environment: release-recovery/,
   );
-  assert.match(yaml, /prevent_self_review == true/);
+  assert.match(yaml, /requireDeploymentPolicy\(\)/);
   assert.equal(yaml.match(/id-token: write/g)?.length, 1);
   assert.equal(yaml.match(/npm publish /g)?.length, 1);
   assert.match(yaml, /--provenance --ignore-scripts --fetch-retries=0/);
@@ -526,4 +526,130 @@ console.log(JSON.stringify(routes[url]))
   assert.throws(() => call("resume", { APPROVED: "b".repeat(64) }));
   call("resume");
   assert(readFileSync(output).equals(bytes));
+});
+
+test("supplemental registry fields match when returned, installed metadata is strict", () => {
+  const expected = {
+    ...pkg,
+    scripts: { build: "fixture" },
+    engines: { node: ">=22" },
+    typesVersions: {
+      ">=5": { "*": ["modern/*"] },
+      "*": { "*": ["fallback/*"] },
+    },
+  };
+  const check = (extra) =>
+    published(
+      { ...pack, versions: { [v]: { ...pack.versions[v], ...extra } } },
+      v,
+      bytes,
+      expected,
+    );
+  check({});
+  check(expected);
+  assert.throws(() => identity(pkg, expected));
+  identity(expected, expected);
+  for (const patch of [
+    { scripts: { build: "changed" } },
+    { scripts: null },
+    { engines: { node: ">=20" } },
+    {
+      typesVersions: {
+        "*": { "*": ["fallback/*"] },
+        ">=5": { "*": ["modern/*"] },
+      },
+    },
+    { typesVersions: { "*": { "*": ["other/*"] } } },
+  ]) {
+    assert.throws(() => check(patch));
+    assert.throws(() => identity({ ...expected, ...patch }, expected));
+  }
+  assert.throws(() => published(pack, v, Buffer.from("other bytes"), expected));
+});
+
+test("both environments require exact main only, complete pagination and independent review", async () => {
+  const { inspectPolicies, requireDeploymentPolicy } =
+    await import("./environments.mjs");
+  const scopes = ["npm-release", "release-recovery"];
+  const branch = { name: "main", type: "branch" };
+  const page = { total_count: 1, branch_policies: [branch] };
+  const responses = () =>
+    scopes.map((name, i) => ({
+      env: {
+        name,
+        id: i + 1,
+        deployment_branch_policy: {
+          custom_branch_policies: true,
+          protected_branches: false,
+        },
+        protection_rules: [
+          {
+            type: "required_reviewers",
+            prevent_self_review: true,
+            reviewers: [{ type: "User", reviewer: { id: 12, type: "User" } }],
+          },
+        ],
+      },
+      pages: [structuredClone(page)],
+    }));
+  function read(data) {
+    return (path, paginate = false) => {
+      const i = scopes.findIndex(
+        (name) =>
+          path ===
+          "repos/" +
+            repo +
+            "/environments/" +
+            name +
+            (paginate ? "/deployment-branch-policies?per_page=100" : ""),
+      );
+      assert(i >= 0);
+      const entry = data[i];
+      if (entry.denied) throw Error("403");
+      return paginate ? entry.pages : entry.env;
+    };
+  }
+  assert.deepEqual(inspectPolicies(read(responses())), [1, 2]);
+  for (const i of [0, 1]) {
+    for (const mutate of [
+      (x) => (x.denied = true),
+      (x) => (x.env = null),
+      (x) => delete x.env.protection_rules,
+      (x) => (x.env.protection_rules[0].prevent_self_review = false),
+      (x) => delete x.env.protection_rules[0].prevent_self_review,
+      (x) => (x.env.protection_rules[0].reviewers = []),
+      (x) => (x.env.protection_rules[0].reviewers = [{}]),
+      (x) => (x.env.deployment_branch_policy.protected_branches = true),
+      (x) => (x.env.deployment_branch_policy.custom_branch_policies = false),
+      (x) => (x.pages = undefined),
+      (x) => (x.pages = []),
+      (x) => (x.pages[0].branch_policies = []),
+      (x) => delete x.pages[0].total_count,
+      (x) => (x.pages[0].total_count = 2),
+      (x) => (x.pages[0].branch_policies[0].type = "tag"),
+      (x) => delete x.pages[0].branch_policies[0].type,
+      (x) => (x.pages[0].branch_policies[0].name = "main*"),
+      (x) => (x.pages[0].branch_policies[0].name = "release"),
+      (x) => x.pages[0].branch_policies.push({ type: "branch", name: "other" }),
+      (x) =>
+        x.pages.push({
+          total_count: 2,
+          branch_policies: [{ type: "tag", name: "main" }],
+        }),
+    ]) {
+      const data = responses();
+      mutate(data[i]);
+      assert.throws(() => inspectPolicies(read(data)), String(mutate));
+    }
+  }
+  // Undocumented fields are never considered authorization, even when false.
+  for (const value of [undefined, null, true, false]) {
+    const data = responses();
+    if (value !== undefined)
+      for (const row of data) row.env.can_admins_bypass = value;
+    assert.throws(
+      () => requireDeploymentPolicy(read(data)),
+      /administrator bypass/,
+    );
+  }
 });
