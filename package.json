@@ -1,0 +1,42 @@
+{
+  "name": "@takazudo/zudo-image-compressor",
+  "version": "0.0.0",
+  "description": "Compress static PNG and JPEG images locally in a browser worker",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Takazudo/zudo-image-compressor.git"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./worker.js": "./dist/worker.js"
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/source.js",
+    "dist/worker.js",
+    "THIRD_PARTY_NOTICES"
+  ],
+  "scripts": {
+    "build": "bash scripts/codec.sh && tsc && node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:packed": "node test/packed.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "fast-png": "8.0.0",
+    "fflate": "0.8.4",
+    "iobuffer": "6.0.2",
+    "playwright": "1.66.0",
+    "prettier": "3.8.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "webpack": "5.113.0"
+  }
+}
