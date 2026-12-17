@@ -53,6 +53,8 @@ export async function compressImage(
     throw new CompressionError("WORKER_FAILED");
   let external: string | undefined;
   if (workerUrl !== undefined) {
+    if (!(workerUrl instanceof URL))
+      throw new CompressionError("WORKER_FAILED");
     const url = new URL(workerUrl.href);
     if (
       !["https:", "http:"].includes(url.protocol) ||
@@ -85,7 +87,7 @@ export async function compressImage(
       else reject(error);
       if (active) {
         busy = false;
-        pump();
+        queueMicrotask(pump);
       }
     }
     function abort() {

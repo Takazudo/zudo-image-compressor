@@ -67,3 +67,45 @@ test("queue cancellation, stale messages, failure and cleanup", async (t) => {
   );
   assert.equal(workers.length, 2);
 });
+
+test("deadline and import cancellation release the slot", async (t) => {
+  let terminated = 0;
+  globalThis.Worker = class {
+    postMessage() {}
+    terminate() {
+      terminated++;
+    }
+  };
+  const early = new AbortController();
+  const work = compressImage(input, { signal: early.signal });
+  early.abort("during import");
+  await assert.rejects(work, (e) => e === "during import");
+  assert.equal(terminated, 0);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stalled = compressImage(input);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(30000);
+  await assert.rejects(stalled, { code: "TIMEOUT" });
+  assert.equal(terminated, 1);
+});
+
+test("reactor rejects invalid dimensions, sizes and missing input", async () => {
+  const { instance } = await WebAssembly.instantiate(
+    readFileSync(".cache/encoder.wasm"),
+    { wasi_snapshot_preview1: { random_get: () => 0 } },
+  );
+  const e = instance.exports;
+  e._initialize();
+  assert.equal(e.WebPGetEncoderVersion(), 0x010600);
+  for (const args of [
+    [8193, 1, 100],
+    [4096, 2049, 200],
+    [10, 10, 33554433],
+    [0, 1, 1],
+  ])
+    assert.equal(e.prepare(...args), 0);
+  assert.equal(e.encode(1), -1);
+  assert.throws(() => e.memory.grow(2048), RangeError);
+  assert.ok(e.prepare(1, 1, 1));
+  assert.equal(e.encode(1), 0);
+});

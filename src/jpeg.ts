@@ -1,5 +1,5 @@
 import { check, dimensions, limits, orientation, tag, view } from "./shared.ts";
-export function inspectJPEG(a: Uint8Array) {
+export function inspectJPEG(a: Uint8Array, headerOnly = false) {
   const v = view(a);
   check(v.getUint16(0) === 0xffd8);
   let w = 0,
@@ -8,7 +8,8 @@ export function inspectJPEG(a: Uint8Array) {
     frame = 0,
     segments = 0,
     metadata = 0,
-    scans = 0;
+    scans = 0,
+    restart = 0;
   const ids = new Set<number>(),
     scanned = new Set<number>();
   for (let i = 2; i < a.length; ) {
@@ -44,6 +45,7 @@ export function inspectJPEG(a: Uint8Array) {
       h = view(b).getUint16(1);
       w = view(b).getUint16(3);
       limits(w, h);
+      if (headerOnly) return dimensions(w, h, o || 1);
       for (let j = 6; j < b.length; j += 3) {
         const x = b[j + 1] >> 4,
           y = b[j + 1] & 15;
@@ -65,6 +67,8 @@ export function inspectJPEG(a: Uint8Array) {
         check(
           ids.has(b[j]) &&
             !current.has(b[j]) &&
+            b[j + 1] >> 4 <= 3 &&
+            (b[j + 1] & 15) <= 3 &&
             (frame === 0xc2 || !scanned.has(b[j])),
         );
         current.add(b[j]);
@@ -74,14 +78,27 @@ export function inspectJPEG(a: Uint8Array) {
       check(
         frame === 0xc0
           ? ss === 0 && se === 63 && ah === 0
-          : ss <= se && se <= 63 && (ss === 0 ? se === 0 : b[0] === 1),
+          : ss <= se &&
+              se <= 63 &&
+              (ss === 0 ? se === 0 : b[0] === 1) &&
+              (ah & 15) <= 13 &&
+              (ah >> 4 === 0 || ah >> 4 === (ah & 15) + 1),
       );
-      const start = i;
+      let start = i,
+        nextRestart = 0;
       while (i < a.length) {
         if (a[i++] !== 255) continue;
         const marker = i - 1;
         while (a[i] === 255) i++;
-        if (a[i] === 0 || (a[i] >= 0xd0 && a[i] <= 0xd7)) {
+        if (a[i] >= 0xd0 && a[i] <= 0xd7) {
+          check(
+            restart && marker > start && a[i] === 0xd0 + (nextRestart++ % 8),
+          );
+          start = ++i;
+          continue;
+        }
+        if (a[i] === 0) {
+          check(i === marker + 1);
           i++;
           continue;
         }
@@ -89,9 +106,34 @@ export function inspectJPEG(a: Uint8Array) {
         break;
       }
       check(i > start);
-    } else if (m === 0xdd) check(n === 4);
-    else if (m === 0xdb || m === 0xc4) check(n > 2);
-    else throw "UNSUPPORTED_FORMAT";
+    } else if (m === 0xdd) {
+      check(n === 4);
+      restart = view(b).getUint16(0);
+    } else if (m === 0xdb || m === 0xc4) {
+      check(b.length);
+      for (let j = 0; j < b.length; ) {
+        const spec = b[j++];
+        check((spec & 15) <= 3 && spec >> 4 <= 1);
+        if (m === 0xdb) {
+          const step = 1 + (spec >> 4);
+          check(j + 64 * step <= b.length);
+          for (let k = 0; k < 64; k++, j += step)
+            check(step === 1 ? b[j] : view(b).getUint16(j));
+        } else {
+          check(j + 16 <= b.length);
+          let symbols = 0,
+            available = 1;
+          for (let k = 0; k < 16; k++) {
+            const count = b[j++];
+            available = available * 2 - count;
+            check(available > 0);
+            symbols += count;
+          }
+          check(symbols > 0 && symbols <= 256 && j + symbols <= b.length);
+          j += symbols;
+        }
+      }
+    } else throw "UNSUPPORTED_FORMAT";
   }
   throw "INVALID_IMAGE";
 }

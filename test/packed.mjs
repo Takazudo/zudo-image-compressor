@@ -107,12 +107,7 @@ async function suite(browser, url, full) {
   }
   await visit();
   const files = full
-    ? readdirSync(root).filter(
-        (n) =>
-          /\.(png|jpg|bad)$/.test(n) &&
-          n !== "small.jpg" &&
-          (n !== "limit.png" || process.env.LIMIT),
-      )
+    ? readdirSync(root).filter((n) => /\.(png|jpg|bad)$/.test(n))
     : ["rgba6.png"];
   const times = [];
   for (const name of files) {
@@ -160,10 +155,12 @@ async function suite(browser, url, full) {
   );
   if (full) fixtures("verify");
   await visit("external");
-  assert.equal(
-    (await request(page, "rgba1.png", "external")).compressed,
-    true,
-    "external worker",
+  const external = await request(page, "rgba6.png", "external");
+  assert.equal(external.compressed, true, "external worker");
+  assert.deepEqual(
+    Buffer.from(external.bytes),
+    readFileSync(join(root, "rgba6.png.webp")),
+    "both delivery modes produce identical WebP",
   );
   if (full) {
     await visit("deny");
@@ -222,6 +219,24 @@ try {
     "-e",
     `import {compressImage} from '${pkg.name}'; if(typeof compressImage!=='function')throw Error()`,
   ]);
+  put(
+    "usage.ts",
+    `import { compressImage, CompressionError, type CompressOptions, type CompressionResult } from "${pkg.name}";
+    const opts: CompressOptions = {signal: new AbortController().signal};
+    const result: CompressionResult = await compressImage(new Blob(),opts);
+    const mime: "image/webp" | "image/png" | "image/jpeg"=result.mimeType;
+    const error = new CompressionError("TIMEOUT");`,
+  );
+  run(process.execPath, [
+    resolve("node_modules/typescript/bin/tsc"),
+    "--strict",
+    "--noEmit",
+    "--target",
+    "es2022",
+    "--module",
+    "nodenext",
+    "usage.ts",
+  ]);
   put("app.js", entry);
   put("index.html", pageHTML);
   mkdirSync(join(root, "public"));
@@ -235,7 +250,6 @@ try {
   await new Promise((ok) => serve.listen(0, "127.0.0.1", ok));
   const url = "http://127.0.0.1:" + serve.address().port + base;
   for (const engine of [chromium, firefox, webkit]) {
-    if (process.env.ENGINE && process.env.ENGINE !== engine.name()) continue;
     const b = await engine.launch(
       engine === chromium ? { executablePath: process.env.CHROMIUM } : {},
     );

@@ -38,7 +38,6 @@ def generate():
     rows = b"".join(b"\0"+b"".join(bytes(image.getpixel((x,y))) for x in range(u,96,dx))
                     for u,v,dx,dy in passes for y in range(v,48,dy))
     (root / "adam.png").write_bytes(png(96,48,zlib.compress(rows,0),interlace=1))
-    Image.new("RGB",(1,1)).save(root / "small.jpg",quality=10,optimize=True)
     # High-entropy pixels, where lossless WebP is larger.
     import random
     Image.frombytes("RGBA",(8,8),random.Random(1).randbytes(256)).save(root / "small.png")
@@ -55,7 +54,11 @@ def generate():
         "crc":png(1,1,stream)[:-1]+b"x",
         "after":png(1,1,stream)+b"x",
         "jpegShort":jpeg[:-2],"jpegAfter":jpeg+jpeg,
-        "duplicate":jpeg[:2]+jpeg[2:],
+        "jpegBadLength":jpeg[:4]+b"\0\1"+jpeg[6:],
+        "badOrientation":png(1,1,stream,chunk(b"eXIf",b"II*\0"+bytes(10))),
+        "duplicateIHDR":png(1,1,stream,chunk(b"IHDR",bytes(13))),
+        "LIMIT_EXCEEDED-chunks":png(1,1,stream,chunk(b"tEXt",b"k\0v")*4096),
+        "badIndex":png(1,1,zlib.compress(b"\0\1"),chunk(b"PLTE",bytes(3)),color=3),
         "ANIMATED-mpo":jpeg[:2]+b"\xff\xe2\0\x06MPF\0"+jpeg[2:],
         "LIMIT_EXCEEDED-edge":png(8193,1,stream),
         "LIMIT_EXCEEDED-area":png(4096,2049,stream),
@@ -64,6 +67,7 @@ def generate():
         "UNSUPPORTED_FORMAT-text":b"oops",
     }
     pos=jpeg.index(b"\xff\xc0")
+    errors["LIMIT_EXCEEDED-jpeg"]=jpeg[:pos+5]+b"\x20\x01"+jpeg[pos+7:]
     errors["duplicate"]=jpeg[:pos]+jpeg[pos:pos+19]+jpeg[pos:]
     for name in [b"acTL",b"fcTL",b"fdAT"]:
         errors["ANIMATED-"+name.decode()]=png(1,1,stream,chunk(name,bytes(8)))

@@ -1,6 +1,6 @@
-import { jpeg } from "./jpeg.ts";
+import { jpeg, inspectJPEG } from "./jpeg.ts";
 import { png } from "./png.ts";
-import { check, tag, view } from "./shared.ts";
+import { check, tag, view, limits } from "./shared.ts";
 
 interface Encoder {
   memory: WebAssembly.Memory;
@@ -53,9 +53,27 @@ onmessage = async ({ data: input }: MessageEvent<Blob>) => {
   try {
     check(input instanceof Blob && input.size > 0);
     check(input.size <= 33554432, "LIMIT_EXCEEDED");
+    // Cap pre-frame JPEG headers independently of the total file size.
+    const prefix = new Uint8Array(await input.slice(0, 24).arrayBuffer());
+    const lossless = prefix[0] === 137;
+    if (lossless) {
+      const v = view(prefix);
+      check(
+        v.getUint32(0) === 0x89504e47 &&
+          v.getUint32(4) === 0x0d0a1a0a &&
+          v.getUint32(8) === 13 &&
+          tag(prefix, 12) === "IHDR",
+      );
+      limits(v.getUint32(16), v.getUint32(20));
+    } else {
+      check(prefix[0] === 255 && prefix[1] === 216, "UNSUPPORTED_FORMAT");
+      if (input.size > 2097152)
+        inspectJPEG(
+          new Uint8Array(await input.slice(0, 2097152).arrayBuffer()),
+          true,
+        );
+    }
     const a = new Uint8Array(await input.arrayBuffer());
-    const lossless = a[0] === 137;
-    check(lossless || (a[0] === 255 && a[1] === 216), "UNSUPPORTED_FORMAT");
     const { width, height, rgba, mimeType } = await (lossless
       ? png(a)
       : jpeg(a, input));

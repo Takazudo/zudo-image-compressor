@@ -213,12 +213,14 @@ export async function png(a: Uint8Array) {
   check(samples instanceof Uint8Array && samples.length === height * stride);
   const rgba = new Uint8Array(width * height * 4);
   const mask = (1 << depth) - 1;
+  const flipX = [2, 3, 7, 8].includes(o),
+    flipY = [3, 4, 6, 7].includes(o);
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
       const i = y * stride + Math.floor((x * channels * depth) / 8);
       const s = (samples[i] >> (8 - depth - ((x * depth) % 8))) & mask;
-      const u = [2, 3, 7, 8].includes(o) ? width - 1 - x : x;
-      const t = [3, 4, 6, 7].includes(o) ? height - 1 - y : y;
+      const u = flipX ? width - 1 - x : x;
+      const t = flipY ? height - 1 - y : y;
       const j = 4 * (o >= 5 ? u * height + t : t * width + u);
       if (type === 3) {
         check(palette && s * 3 < palette.length);
