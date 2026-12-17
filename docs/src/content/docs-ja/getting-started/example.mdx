@@ -4,11 +4,17 @@ description: "ファイルを選ばずに透過画像を生成します。"
 sidebar_position: 3
 ---
 
-## テスト用 PNG
+## 端末内で圧縮する
 
-npm 公開版のブラウザーテストが完了するまでデモは無効です。インストール後にクライアント側で次のコードを実行すると、透明な背景に正方形を描きます。コンソールでバイト数が同じなら元の画像が返されています。
+透過 PNG を生成するか、端末の PNG または JPEG を選択します。画像はアップロードされません。変換しても小さくならない場合は、位置情報などが残っている可能性のある元の画像を返します。
 
-<button type="button" disabled>サンプルを圧縮（公開待ち）</button>
+<div id="compressor-demo">デモを使うには JavaScript を有効にしてください。</div>
+
+<script type="module" src="/demo.js"></script>
+
+## サンプルを再現する
+
+インストール後にブラウザーで実行し、コンソールで変換前後のバイト数を確認します。
 
 ```ts
 import { compressImage } from "@takazudo/zudo-image-compressor";

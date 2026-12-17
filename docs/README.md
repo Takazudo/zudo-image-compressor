@@ -13,11 +13,13 @@ The docs use their own npm lock. The pinned pnpm executable is for ZFB adapter d
 
 Edit matching MDX paths under src/content/docs and src/content/docs-ja. Getting started covers the first browser integration. Reference covers API contracts, format limits, operations and release status. Keep code blocks identical. Validation builds the site, checks types and collections, compares routes and snippets, checks internal links, anchors and images, and validates HTML content models.
 
-## Release gates
+## Demo and upgrades
 
-The guide tracks draft #9. Before enabling the example, install the exact published package in an isolated client, test both worker modes under CSP, and verify local processing, keyboard controls, cancellation, original fallback and preview cleanup. Replace the installation placeholder and update both changelogs together.
+The demo uses npm 0.1.0. Development and build copy the locked package's browser modules, matching worker and license notices into public/compressor/. Keep these generated files out of Git. The demo processes a generated tile or a local file without uploading it. The browser check compares the built assets to the installed files and exercises both CSP modes, keyboard controls, cancellation, invalid input, original fallback, preview cleanup and actual PNG and JPEG conversion.
 
-## Future hosting inputs for C6
+When upgrading, pin the reviewed version with npm install --save-exact, update both guides and changelogs, then repeat validation and the Chromium check from a clean install.
+
+## Production build inputs
 
 The adapter builds dist/_worker.js and static assets. Keep .assetsignore with the output. Use cloudflare.config.ts in production mode with the ASSETS binding, nodejs_compat and static-first 404-page handling. The only intended custom domain is zudo-image-compressor.zudolab.dev on Worker zudo-image-compressor-docs. Worker previews and workers.dev are disabled.
 

@@ -4,11 +4,17 @@ description: "Generate a transparent test tile without selecting a file."
 sidebar_position: 3
 ---
 
-## Synthetic PNG
+## Compress locally
 
-The demo is disabled until an exact npm release passes browser tests. This draft snippet draws a square on a transparent background. Run it in a client module after installation. Compare byte counts in the console. Equal sizes mean the original was kept.
+Generate a transparent PNG or choose one PNG or JPEG from your device. Images stay in this browser. If WebP would be no smaller, you get the original back with any metadata, including location information.
 
-<button type="button" disabled>Compress sample · awaiting release</button>
+<div id="compressor-demo">Enable JavaScript to use the demo.</div>
+
+<script type="module" src="/demo.js"></script>
+
+## Reproduce the sample
+
+After installation, run this in a browser module. Compare the byte counts in the console.
 
 ```ts
 import { compressImage } from "@takazudo/zudo-image-compressor";
