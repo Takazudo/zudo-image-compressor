@@ -32,3 +32,31 @@ jobs:
           echo "rehearsal $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $GITHUB_SHA" | cmp - receipt
           jq -e --arg sha "$(sha256sum receipt | cut -d' ' -f1)" \
             '.result == "success" and .outputs.claim == $sha' <<< "$CLAIM_JOB"
+
+  protections:
+    if: github.repository_id == '1500327437' && github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Inspect production policy with the release policy job's permissions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
+          root="repos/$GITHUB_REPOSITORY"
+          inspect() {
+            gh api --method GET -H 'X-GitHub-Api-Version: 2026-03-10' "$root/$1" --jq "$2" || echo "Unavailable $1"
+          }
+          for id in 29793620 29793615 29793617; do
+            inspect "rulesets/$id" '{id,updated_at,target,enforcement,conditions,rules:[.rules[].type],caller:(.current_user_can_bypass // "hidden"),actors:(if has("bypass_actors") then (.bypass_actors|length) else "hidden" end)}'
+          done
+          inspect rules/branches/main '[.[]|{type,ruleset_id,checks:.parameters.required_status_checks,strict:.parameters.strict_required_status_checks_policy}]'
+          inspect environments/npm-release '{id,name,deployment_branch_policy,types:[.protection_rules[].type],bypass_field_visible:has("can_admins_bypass")}'
+          inspect environments/npm-release/deployment-branch-policies '{total_count,branch_policies}'
+          node --input-type=module -e 'import { requireDeploymentPolicy } from "./scripts/release/environments.mjs"; requireDeploymentPolicy()'

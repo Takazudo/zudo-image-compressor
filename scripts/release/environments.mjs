@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { repo } from "./policy.mjs";
 
-const targets = ["npm-release", "release-recovery"];
+const targets = ["npm-release"];
 
 function read(path, paginate = false) {
   return JSON.parse(
@@ -52,11 +52,63 @@ export function inspectPolicies(request = read) {
   });
 }
 
+// Write access to rulesets is required to see bypass_actors. The administrator
+// verifies the full list at setup. Never grant Actions that permission.
 export function requireDeploymentPolicy(request = read) {
-  const ids = inspectPolicies(request);
-  assert.notEqual(ids[0], ids[1]);
-  // No REST bypass flag or local fixture can satisfy this hold.
-  throw Error(
-    "Deployment blocked: effective protections and durable provider claim unverified",
+  inspectPolicies(request);
+  const root = "repos/" + repo;
+  const rules = request(
+    root + "/rules/branches/main?per_page=100",
+    true,
+  ).flat();
+  for (const type of ["pull_request", "non_fast_forward", "deletion"])
+    assert(
+      rules.some((rule) => rule.type === type),
+      "Missing main rule " + type,
+    );
+  assert(
+    rules.some(
+      ({ type, parameters: p }) =>
+        type === "required_status_checks" &&
+        p.strict_required_status_checks_policy === true &&
+        p.required_status_checks.some(
+          (c) => c.context === "package" && c.integration_id === 15368,
+        ),
+    ),
+    "Missing current-base package CI",
   );
+  const tags = request(
+    root + "/rulesets?includes_parents=false&per_page=100",
+    true,
+  )
+    .flat()
+    .filter((r) => r.target === "tag" && r.enforcement === "active")
+    .map(({ id }) => {
+      assert(Number.isSafeInteger(id) && id > 0);
+      const rule = request(root + "/rulesets/" + id);
+      assert.equal(rule.id, id);
+      assert.equal(rule.target, "tag");
+      assert.equal(rule.enforcement, "active");
+      return rule;
+    });
+  for (const pattern of ["refs/tags/release-attempt/*", "refs/tags/v*"])
+    assert(
+      tags.some((r) => {
+        const refs = r.conditions?.ref_name;
+        return (
+          (Object.hasOwn(r, "bypass_actors") ||
+            r.current_user_can_bypass === "never") &&
+          refs?.include.includes(pattern) &&
+          refs.exclude.length === 0 &&
+          (!Object.hasOwn(r, "bypass_actors") ||
+            (Array.isArray(r.bypass_actors) && r.bypass_actors.length === 0)) &&
+          (!Object.hasOwn(r, "current_user_can_bypass") ||
+            r.current_user_can_bypass === "never") &&
+          ["update", "deletion"].every((type) =>
+            r.rules.some((rule) => rule.type === type),
+          )
+        );
+      }),
+      "Missing immutable tag protection: " + pattern,
+    );
 }

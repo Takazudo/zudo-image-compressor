@@ -18,6 +18,10 @@ const facts = {
   pr: 3,
   base: "c".repeat(40),
   head: "d".repeat(40),
+  tree: "e".repeat(40),
+  prCIAttempt: 1,
+  mainCIAttempt: 1,
+  prReceipt: "f".repeat(64),
   prCI: 10,
   mainCI: 11,
   rehearsal: 12,
@@ -85,6 +89,8 @@ test("one successful creator, then independent same-run receipt and byte checks"
     { operation: "resume" },
     { control: facts.head },
     { prCI: 31 },
+    { prCIAttempt: 2 },
+    { prReceipt: "a".repeat(64) },
     { extra: true },
   ]) {
     await assert.rejects(

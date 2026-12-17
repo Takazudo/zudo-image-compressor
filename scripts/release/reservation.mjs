@@ -1,4 +1,4 @@
-// Staged behind an unconditional deployment hold. Inputs must come from the owner, source, CI and rehearsal gates.
+// Inputs must come from the owner, source, CI and rehearsal gates.
 // One workflow dispatch has one immutable version and only attempt 1 is eligible.
 import assert from "node:assert/strict";
 import { channel, hash, name, repo, workflow } from "./policy.mjs";
@@ -10,8 +10,12 @@ function receipt(facts, archive) {
     pr,
     head,
     base,
+    tree,
     prCI,
+    prCIAttempt,
+    prReceipt,
     mainCI,
+    mainCIAttempt,
     rehearsal,
     digest,
     run,
@@ -28,8 +32,12 @@ function receipt(facts, archive) {
     pr,
     base,
     head,
+    tree,
     prCI,
+    prCIAttempt,
+    prReceipt,
     mainCI,
+    mainCIAttempt,
     rehearsal,
     package: name,
     version,
@@ -37,10 +45,20 @@ function receipt(facts, archive) {
     digest,
   };
   assert.deepEqual(facts, record);
-  for (const sha of [source, base, head]) assert.match(sha, /^[a-f0-9]{40}$/);
-  for (const id of [pr, prCI, mainCI, rehearsal, run])
+  for (const sha of [source, base, head, tree])
+    assert.match(sha, /^[a-f0-9]{40}$/);
+  for (const id of [
+    pr,
+    prCI,
+    mainCI,
+    rehearsal,
+    run,
+    prCIAttempt,
+    mainCIAttempt,
+  ])
     assert(Number.isSafeInteger(id) && id > 0);
   assert.equal(new Set([prCI, mainCI, rehearsal, run]).size, 4);
+  assert.match(prReceipt, /^[a-f0-9]{64}$/);
   assert(Buffer.isBuffer(archive) && archive.length);
   assert.equal(hash(archive), digest);
   return {
@@ -112,4 +130,13 @@ export async function reserve(token, facts, archive) {
 export async function verifyReservation(token, facts, archive, needs) {
   assert.equal(needs.result, "success");
   await readback(token, receipt(facts, archive), needs.outputs.claim);
+}
+
+// Reconstruct the original publication independently of the recovery run.
+// This returns evidence only and never produces a live job dependency.
+export async function verifyOriginal(token, facts, archive) {
+  const expected = receipt(facts, archive);
+  const ref = await api(token, "ref/tags/" + expected.tag);
+  await readback(token, expected, ref.object.sha);
+  return ref.object.sha;
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { metadata, repo, workflow, greater } from "./policy.mjs";
+import { hash, metadata, repo, workflow, greater } from "./policy.mjs";
 
 export function versionOnly(before, after, v) {
   metadata(before, before.version);
@@ -70,34 +70,77 @@ export function acceptedTree(api, git, pr, sha, v) {
   return pull;
 }
 
-export function ci(run, event, pull, sha) {
+export function ciDigest(pull, tree, run, attempt) {
+  assert.match(tree, /^[0-9a-f]{40}$/);
+  return hash(
+    [
+      "package-ci-v1",
+      "pull_request",
+      1500327437,
+      pull.number,
+      pull.base.sha,
+      pull.head.sha,
+      tree,
+      run,
+      attempt,
+    ].join(" "),
+  );
+}
+
+// The transient PR associations can disappear after merge. Always require the
+// checkout receipt and reject any conflicting associations still supplied.
+export function ci(run, event, pull, sha, tree, page) {
   const push = event === "push";
+  assert(push || event === "pull_request");
+  for (const id of [run.id, run.run_attempt])
+    assert(Number.isSafeInteger(id) && id > 0);
   assert(
-    run &&
+    run.workflow_id === 457646358 &&
       run.event === event &&
       run.path === ".github/workflows/ci.yml" &&
       run.status === "completed" &&
       run.conclusion === "success" &&
       run.head_sha === (push ? sha : pull.head.sha) &&
-      run.head_branch === (push ? "main" : pull.head.ref) &&
-      run.head_repository.full_name === repo,
-    "Missing successful " + event + " CI",
+      run.head_branch === (push ? "main" : pull.head.ref),
+    "Wrong Package CI run",
   );
-  if (!push) {
+  for (const repository of [
+    run.repository,
+    run.head_repository,
+    pull.head.repo,
+    pull.base.repo,
+  ]) {
+    assert.equal(repository.id, 1500327437);
+    assert.equal(repository.full_name, repo);
+  }
+  assert.equal(page.total_count, page.jobs.length);
+  function success(name) {
+    const matches = page.jobs.filter((job) => job.name === name);
+    assert.equal(matches.length, 1, "Missing or ambiguous " + name);
+    const [job] = matches;
     assert(
-      run.pull_requests.some(
-        (entry) =>
-          entry.number === pull.number &&
-          ["base", "head"].every(
-            (side) =>
-              entry[side].ref === pull[side].ref &&
-              entry[side].sha === pull[side].sha &&
-              entry[side].repo.id === pull[side].repo.id,
-          ),
-      ),
-      "CI must belong to this PR, base and head",
+      job.run_id === run.id &&
+        job.run_attempt === run.run_attempt &&
+        job.head_sha === run.head_sha &&
+        job.status === "completed" &&
+        job.conclusion === "success",
+      "Wrong CI job or attempt",
     );
   }
+  success("package");
+  if (push) return;
+  assert(Array.isArray(run.pull_requests));
+  for (const entry of run.pull_requests) {
+    assert.equal(entry.number, pull.number);
+    for (const side of ["base", "head"]) {
+      assert.equal(entry[side].ref, pull[side].ref);
+      assert.equal(entry[side].sha, pull[side].sha);
+      assert.equal(entry[side].repo.id, pull[side].repo.id);
+    }
+  }
+  const digest = ciDigest(pull, tree, run.id, run.run_attempt);
+  success("Package receipt " + digest);
+  return digest;
 }
 
 // Authenticate a dispatch on a trusted runner. This cannot consume a release.
@@ -108,7 +151,16 @@ export function authority(api, id, inputs, sha, event) {
   assert.equal(inputs.control, sha);
   if (inputs.mode === "publish") assert.equal(inputs.source, sha);
   assert.deepEqual(event.inputs, inputs);
-  assert.equal(event.ref, "main");
+  assert(["main", "refs/heads/main"].includes(event.ref));
+  const run = dispatch(api, id, sha);
+  assert.equal(event.repository.id, run.repository.id);
+  assert.equal(event.repository.full_name, repo);
+  assert.equal(event.repository.owner.id, 128233);
+  assert.equal(event.sender.id, run.actor.id);
+  assert.equal(event.sender.login, run.actor.login);
+  assert.equal(event.sender.type, "User");
+}
+export function dispatch(api, id, sha) {
   const run = api("/actions/runs/" + id);
   assert.equal(String(run.id), id);
   assert(
@@ -118,18 +170,15 @@ export function authority(api, id, inputs, sha, event) {
       run.path === workflow &&
       run.run_attempt === 1,
   );
-  for (const repository of [
-    event.repository,
-    run.repository,
-    run.head_repository,
-  ]) {
+  for (const repository of [run.repository, run.head_repository]) {
     assert.equal(repository.id, 1500327437);
     assert.equal(repository.full_name, repo);
     assert.equal(repository.owner.id, 128233);
   }
-  for (const user of [event.sender, run.actor, run.triggering_actor]) {
+  for (const user of [run.actor, run.triggering_actor]) {
     assert.equal(user.type, "User");
     assert.equal(user.login, "Takazudo");
     assert.equal(user.id, 128233);
   }
+  return run;
 }

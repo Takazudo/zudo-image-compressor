@@ -21,7 +21,12 @@ import {
   registry,
   channel,
 } from "./policy.mjs";
-import { authority, versionOnly } from "./binding.mjs";
+import {
+  authority,
+  versionOnly,
+  ciDigest,
+  ci as verifyCI,
+} from "./binding.mjs";
 const v = "0.1.0";
 const pkg = {
   name,
@@ -116,6 +121,12 @@ function bundle(sha, override = {}) {
       },
     ],
     predicate: {
+      runDetails: {
+        metadata: {
+          invocationId:
+            override.invocationId ?? url + "/actions/runs/43/attempts/1",
+        },
+      },
       buildDefinition: {
         externalParameters: {
           workflow: { path: workflow, ref: "refs/heads/main", repository: url },
@@ -194,6 +205,8 @@ test("SLSA binds exact package URL, binary, workflow and Git URI independently o
   provenance(bundle("sha"), bytes, "sha", v);
   for (const change of [
     { source: { uri: "git+https://example.org/other@refs/heads/main" } },
+    { invocationId: url + "/actions/runs/43/attempts/2" },
+    { invocationId: "https://example.org/actions/runs/43/attempts/1" },
     { workflow: { path: "other.yml" } },
     { subject: { name: "pkg:npm/%40takazudo/wrong@" + v } },
     { subject: { name: "pkg:npm/%40takazudo/zudo-image-compressor@0.1.1" } },
@@ -327,10 +340,7 @@ test("no automatic trigger, local submission or resume publication", () => {
     yaml,
     /publish:\n    needs: \[candidate, policy, claim\]\n    environment: npm-release/,
   );
-  assert.match(
-    yaml,
-    /recover:\n    needs: policy[\s\S]*?environment: release-recovery/,
-  );
+  assert.doesNotMatch(yaml, /release-recovery/);
   const claimJob = yaml.split("\n  claim:\n")[1].split("\n  publish:")[0];
   assert.match(claimJob, /needs: \[candidate, policy\]/);
   assert.match(claimJob, /contents: write/);
@@ -342,7 +352,17 @@ test("no automatic trigger, local submission or resume publication", () => {
     ".github/workflows/rehearse-release-boundary.yml",
     "scripts/release/provider-trial.yml",
   ]) {
-    const rehearsal = readFileSync(path, "utf8");
+    const [rehearsal, inspection] = readFileSync(path, "utf8").split(
+      "\n  protections:",
+    );
+    if (path.startsWith(".")) {
+      assert.match(inspection, /actions: read\s+contents: read/);
+      assert.doesNotMatch(
+        inspection,
+        /: write|id-token|environment:|npm publish|secrets\./,
+      );
+      assert.match(inspection, /requireDeploymentPolicy\(\)/);
+    }
     assert.doesNotMatch(
       rehearsal,
       /id-token:|npm publish|secrets\.|uses: actions\/checkout/,
@@ -357,11 +377,11 @@ test("no automatic trigger, local submission or resume publication", () => {
     gate,
     /step === "policy"[\s\S]*?ownerRequest\(\);\s*main\(\);\s*requireDeploymentPolicy\(\)/,
   );
+  assert.match(gate, /case "submit":[\s\S]*?verifyReservation/);
   assert.match(
     gate,
-    /case "submit":[\s\S]*?Submission blocked pending atomic provider claim/,
+    /await verifyReservation[\s\S]*?main\(\);[\s\S]*?channel=/,
   );
-  assert.doesNotMatch(gate, /channel=/);
   assert.equal(yaml.match(/id-token: write/g)?.length, 1);
   assert.equal(yaml.match(/npm publish /g)?.length, 1);
   assert.match(yaml, /--provenance --ignore-scripts --fetch-retries=0/);
@@ -404,7 +424,11 @@ test("real Git fixture binds admission and recovers only original registry bytes
   write("package.json", JSON.stringify({ ...meta, version: "0.2.0" }));
   const later = commit();
   const branch = "release/v" + v;
-  const side = (ref, sha) => ({ ref, sha, repo: { id: 123, full_name: repo } });
+  const side = (ref, sha) => ({
+    ref,
+    sha,
+    repo: { id: 1500327437, full_name: repo },
+  });
   const pull = {
     number: 3,
     merged: true,
@@ -429,8 +453,11 @@ test("real Git fixture binds admission and recovers only original registry bytes
     conclusion: "success",
     id: event === "push" ? 2 : 1,
     path: ".github/workflows/ci.yml",
-    head_repository: { full_name: repo },
-    pull_requests: [pull],
+    repository,
+    head_repository: repository,
+    workflow_id: 457646358,
+    run_attempt: 1,
+    pull_requests: [],
   });
   const jobPath = "/actions/runs/43/attempts/1/jobs?per_page=100";
   const oid = "a".repeat(40);
@@ -448,8 +475,12 @@ test("real Git fixture binds admission and recovers only original registry bytes
       pr: 3,
       base,
       head: sha,
+      tree,
       prCI: 1,
+      prCIAttempt: 1,
+      prReceipt: ciDigest(pull, tree, 1, 1),
       mainCI: 2,
+      mainCIAttempt: 1,
       rehearsal: 42,
       package: name,
       version: v,
@@ -457,6 +488,7 @@ test("real Git fixture binds admission and recovers only original registry bytes
       digest: hash(bytes),
     }) + "\n";
   const routes = {
+    ...policies(),
     [jobPath]: {
       total_count: 1,
       jobs: [
@@ -495,16 +527,41 @@ test("real Git fixture binds admission and recovers only original registry bytes
     "&head_sha=" +
     sha +
     "&per_page=1";
-  routes[ciPath("pull_request")] = {
-    workflow_runs: [ci("pull_request", branch)],
+  const marker = "/git/ref/tags/" + tag;
+  routes[marker] = {
+    ref: "refs/tags/" + tag,
+    object: { type: "tag", sha: oid },
   };
-  routes[ciPath("push")] = { workflow_runs: [ci("push", "main")] };
+  routes["/git/tags/" + oid] = { message };
+  for (const [event, ref] of [
+    ["pull_request", branch],
+    ["push", "main"],
+  ]) {
+    const run = ci(event, ref);
+    routes[ciPath(event)] = { workflow_runs: [run] };
+    const path = "/actions/runs/" + run.id + "/attempts/1";
+    routes[path] = run;
+    const jobs = [
+      "package",
+      ...(event === "push"
+        ? []
+        : ["Package receipt " + ciDigest(pull, tree, 1, 1)]),
+    ].map((name) => ({
+      name,
+      run_id: run.id,
+      run_attempt: 1,
+      head_sha: sha,
+      status: "completed",
+      conclusion: "success",
+    }));
+    routes[path + "/jobs?per_page=100"] = { jobs, total_count: jobs.length };
+  }
   write(
     "gh",
     `#!/usr/bin/env node
 const routes=JSON.parse(process.getBuiltinModule('fs').readFileSync('routes'))
-const url=process.argv[3].slice('repos/${repo}'.length)
-if(process.argv.length!==4||!Object.hasOwn(routes,url))process.exit(1)
+const url=process.argv.at(-1).slice('repos/${repo}'.length)
+if(!Object.hasOwn(routes,url))process.exit(1)
 console.log(JSON.stringify(routes[url]))
 `,
     0o700,
@@ -512,8 +569,9 @@ console.log(JSON.stringify(routes[url]))
   write(
     "registry.mjs",
     `globalThis.fetch=async url=>{
+ if(url.includes('/git/ref/')&&process.env.NO_CLAIM)return Response.json({},{status:404})
  if(url==='https://api.github.com/repos/${repo}/git/ref/tags/${tag}')return Response.json({ref:'refs/tags/${tag}',object:{type:'tag',sha:'${oid}'}})
- if(url==='https://api.github.com/repos/${repo}/git/tags/${oid}')return Response.json({sha:'${oid}',tag:'${tag}',message:${JSON.stringify(message)},object:{type:'commit',sha:'${sha}'}})
+ if(url==='https://api.github.com/repos/${repo}/git/tags/${oid}')return Response.json({sha:'${oid}',tag:'${tag}',message:process.env.WRONG_CLAIM||${JSON.stringify(message)},object:{type:'commit',sha:'${sha}'}})
  if(url==='${registry}/@takazudo%2fzudo-image-compressor')return Response.json(process.env.MODE==='resume'?${JSON.stringify(pack)}:${JSON.stringify(staged)})
  if(url==='${dist.tarball}')return new Response(process.env.BAD?'substitute':${JSON.stringify(bytes.toString())})
  if(url==='${dist.attestations.url}')return Response.json(${JSON.stringify(bundle(sha))})
@@ -528,6 +586,7 @@ console.log(JSON.stringify(routes[url]))
     GITHUB_WORKFLOW_REF: repo + "/" + workflow + "@refs/heads/main",
     GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_RUN_ATTEMPT: "1",
+    GH_TOKEN: "fixture",
     GITHUB_RUN_ID: "43",
     GITHUB_EVENT_PATH: join(cwd, "event.json"),
 
@@ -543,6 +602,26 @@ console.log(JSON.stringify(routes[url]))
     const revision = mode === "resume" ? later : sha;
     const data = structuredClone(routes);
     data["/commits/main"] = { sha: revision };
+    if (mode === "resume") {
+      delete data[ciPath("pull_request")];
+      delete data[ciPath("push")];
+      data["/actions/runs/44"] = { ...data["/actions/runs/43"], id: 44 };
+      Object.assign(data["/actions/runs/43"], {
+        head_sha: sha,
+        display_title: "Release publish " + v + " PR 3",
+      });
+      data["/git/matching-refs/tags/v" + v] = [
+        { ref: "refs/tags/v" + v, object: { type: "commit", sha } },
+      ];
+      data["/releases/tags/v" + v] = {
+        name: "v" + v,
+        tag_name: "v" + v,
+        html_url: url + "/releases/tag/v" + v,
+        body: "Initial release\n\nSource " + sha + "\n\nSHA-256 " + hash(bytes),
+        draft: false,
+        prerelease: false,
+      };
+    }
     change(data);
     write("routes", JSON.stringify(data));
     write(
@@ -573,6 +652,7 @@ console.log(JSON.stringify(routes[url]))
         cwd,
         env: {
           ...env,
+          GITHUB_RUN_ID: mode === "resume" ? "44" : "43",
           CONTROL: revision,
           GITHUB_WORKFLOW_SHA: revision,
           GITHUB_SHA: revision,
@@ -592,6 +672,9 @@ console.log(JSON.stringify(routes[url]))
       "publish",
       {
         GITHUB_JOB: "publish",
+        GITHUB_ACTIONS: "true",
+        ACTIONS_ID_TOKEN_REQUEST_URL: "https://fixture.invalid",
+        GITHUB_OUTPUT: join(cwd, "outputs"),
         GH_TOKEN: "fixture",
         CLAIM_JOB: JSON.stringify({
           result: "success",
@@ -605,8 +688,9 @@ console.log(JSON.stringify(routes[url]))
       },
       "submit",
     );
-  assert.throws(submit, /Submission blocked pending atomic provider claim/);
-  const rejectsBeforeHold = (fn) =>
+  submit();
+  assert.equal(readFileSync(join(cwd, "outputs"), "utf8"), "channel=latest\n");
+  const rejectsGate = (fn) =>
     assert.throws(fn, (e) => e.stderr.toString().includes("AssertionError"));
   for (const patch of [
     { run_id: 44 },
@@ -616,16 +700,14 @@ console.log(JSON.stringify(routes[url]))
     { status: "queued" },
     { name: "other" },
   ])
-    rejectsBeforeHold(() =>
-      submit({}, (page) => Object.assign(page.jobs[0], patch)),
-    );
-  rejectsBeforeHold(() => submit({}, (page) => page.total_count++));
-  rejectsBeforeHold(() => submit({ GITHUB_JOB: "claim" }));
+    rejectsGate(() => submit({}, (page) => Object.assign(page.jobs[0], patch)));
+  rejectsGate(() => submit({}, (page) => page.total_count++));
+  rejectsGate(() => submit({ GITHUB_JOB: "claim" }));
   for (const info of [
     { result: "failure", outputs: { claim: oid } },
     { result: "success", outputs: { claim: "b".repeat(40) } },
   ])
-    rejectsBeforeHold(() => submit({ CLAIM_JOB: JSON.stringify(info) }));
+    rejectsGate(() => submit({ CLAIM_JOB: JSON.stringify(info) }));
   write("candidate.tgz", "substitute");
   assert.throws(submit, (error) =>
     error.stderr.toString().includes("AssertionError"),
@@ -688,12 +770,30 @@ console.log(JSON.stringify(routes[url]))
       ]),
   ])
     assert.throws(() => call("resume", {}, mutate));
+  for (const change of [
+    (d) => delete d[marker],
+    (d) =>
+      (d["/git/tags/" + oid].message = JSON.stringify({
+        ...JSON.parse(message),
+        prCIAttempt: 2,
+      })),
+    (d) => (d["/actions/runs/1/attempts/1"].id = 123),
+    (d) => delete d["/releases/tags/v" + v],
+    (d) => (d["/releases/tags/v" + v].body = "other"),
+    (d) => (d["/releases/tags/v" + v].draft = true),
+    (d) => (d["/git/matching-refs/tags/v" + v] = []),
+    (d) => (d[jobPath].jobs[0].conclusion = "failure"),
+    (d) => (d["/actions/runs/43"].run_attempt = 2),
+  ])
+    assert.throws(() => call("resume", {}, change));
+  assert.throws(() => call("resume", { NO_CLAIM: "1" }));
+  assert.throws(() => call("resume", { WRONG_CLAIM: "different" }));
   assert.throws(() => call("resume", { BAD: "1" }));
   assert.throws(() => call("resume", { APPROVED: "b".repeat(64) }));
   assert.throws(() => call("resume", { GITHUB_WORKFLOW_SHA: sha }));
   call("resume");
   assert(readFileSync(output).equals(bytes));
-  rejectsBeforeHold(() => call("resume", {}, undefined, "finish"));
+  rejectsGate(() => call("resume", {}, undefined, "finish"));
 });
 
 test("supplemental registry fields match when returned, installed metadata is strict", () => {
@@ -735,10 +835,10 @@ test("supplemental registry fields match when returned, installed metadata is st
   assert.throws(() => published(pack, v, Buffer.from("other bytes"), expected));
 });
 
-test("both environments require exact main only, complete pagination and a live hold without reviewers", async () => {
+test("publish environment requires exact main and complete pagination without reviewers", async () => {
   const { inspectPolicies, requireDeploymentPolicy } =
     await import("./environments.mjs");
-  const scopes = ["npm-release", "release-recovery"];
+  const scopes = ["npm-release"];
   const branch = { name: "main", type: "branch" };
   const page = { total_count: 1, branch_policies: [branch] };
   const responses = () =>
@@ -771,8 +871,8 @@ test("both environments require exact main only, complete pagination and a live 
       return paginate ? entry.pages : entry.env;
     };
   }
-  assert.deepEqual(inspectPolicies(read(responses())), [1, 2]);
-  for (const i of [0, 1]) {
+  assert.deepEqual(inspectPolicies(read(responses())), [1]);
+  for (const i of [0]) {
     for (const mutate of [
       (x) => (x.denied = true),
       (x) => (x.env = null),
@@ -804,14 +904,152 @@ test("both environments require exact main only, complete pagination and a live 
       assert.throws(() => inspectPolicies(read(data)), String(mutate));
     }
   }
-  // Undocumented fields are never considered authorization, even when false.
-  for (const value of [undefined, null, true, false]) {
-    const data = responses();
-    if (value !== undefined)
-      for (const row of data) row.env.can_admins_bypass = value;
-    assert.throws(
-      () => requireDeploymentPolicy(read(data)),
-      /durable provider claim/,
+});
+function policies() {
+  return {
+    "/rules/branches/main?per_page=100": [
+      [
+        { type: "pull_request" },
+        { type: "deletion" },
+        { type: "non_fast_forward" },
+        {
+          type: "required_status_checks",
+          parameters: {
+            strict_required_status_checks_policy: true,
+            required_status_checks: [
+              { context: "package", integration_id: 15368 },
+            ],
+          },
+        },
+      ],
+    ],
+    "/rulesets?includes_parents=false&per_page=100": [
+      [{ id: 1, target: "tag", enforcement: "active" }],
+    ],
+    "/rulesets/1": {
+      id: 1,
+      target: "tag",
+      enforcement: "active",
+      conditions: {
+        ref_name: {
+          include: ["refs/tags/release-attempt/*", "refs/tags/v*"],
+          exclude: [],
+        },
+      },
+      current_user_can_bypass: "never",
+      rules: [{ type: "update" }, { type: "deletion" }],
+    },
+    "/environments/npm-release": {
+      name: "npm-release",
+      id: 1,
+      deployment_branch_policy: {
+        custom_branch_policies: true,
+        protected_branches: false,
+      },
+      protection_rules: [{ type: "branch_policy" }],
+    },
+    "/environments/npm-release/deployment-branch-policies?per_page=100": [
+      { total_count: 1, branch_policies: [{ name: "main", type: "branch" }] },
+    ],
+  };
+}
+test("missing main or immutable tag protections stop deployment", async () => {
+  const { requireDeploymentPolicy } = await import("./environments.mjs");
+  const check = (data) =>
+    requireDeploymentPolicy(
+      (path) => data[path.slice(("repos/" + repo).length)],
     );
+  check(policies());
+  for (const change of [
+    (tags, main) => main.shift(),
+    (tags, main) =>
+      (main[3].parameters.strict_required_status_checks_policy = false),
+    (tags, main) =>
+      (main[3].parameters.required_status_checks[0].context = "other"),
+    (tags) => (tags.conditions.ref_name.exclude = ["*"]),
+    (tags) => tags.conditions.ref_name.include.shift(),
+    (tags) => (tags.enforcement = "evaluate"),
+    (tags) => (tags.bypass_actors = [{}]),
+    (tags) => delete tags.current_user_can_bypass,
+    (tags) => (tags.current_user_can_bypass = "always"),
+    (tags) => tags.rules.pop(),
+  ]) {
+    const data = policies();
+    change(data["/rulesets/1"], data["/rules/branches/main?per_page=100"][0]);
+    assert.throws(() => check(data));
+  }
+});
+
+test("post-merge CI needs an exact checkout receipt even with an association", () => {
+  const sha = "a".repeat(40),
+    tree = "b".repeat(40);
+  const pull = {
+    number: 17,
+    base: { repo: repository, sha: "c".repeat(40), ref: "main" },
+    head: { repo: repository, sha, ref: "release/v0.1.0" },
+  };
+  const run = {
+    id: 11,
+    run_attempt: 2,
+    workflow_id: 457646358,
+    path: ".github/workflows/ci.yml",
+    repository,
+    head_repository: repository,
+    head_sha: sha,
+    head_branch: pull.head.ref,
+    event: "pull_request",
+    status: "completed",
+    conclusion: "success",
+    pull_requests: [],
+  };
+  const digest = ciDigest(pull, tree, 11, 2);
+  const page = {
+    total_count: 2,
+    jobs: ["package", "Package receipt " + digest].map((name) => ({
+      name,
+      run_id: 11,
+      run_attempt: 2,
+      head_sha: sha,
+      status: "completed",
+      conclusion: "success",
+    })),
+  };
+  const check = (r = run, p = pull, t = tree, j = page) =>
+    verifyCI(r, "pull_request", p, sha, t, j);
+  assert.equal(check(), digest);
+  assert.equal(check({ ...run, pull_requests: [pull] }), digest);
+  for (const change of [
+    { id: 12 },
+    { run_attempt: 3 },
+    { workflow_id: 1 },
+    { repository: { ...repository, id: 4 } },
+    { path: "other" },
+    { pull_requests: [{ ...pull, number: 20 }] },
+  ])
+    assert.throws(() => check({ ...run, ...change }));
+  for (const change of [
+    { number: 1 },
+    { base: { ...pull.base, sha } },
+    { head: { ...pull.head, sha: tree } },
+  ])
+    assert.throws(() => check(run, { ...pull, ...change }));
+  assert.throws(() => check(run, pull, sha));
+  for (const change of [
+    (p) => p.total_count++,
+    (p) => (p.jobs[0].conclusion = "failure"),
+    (p) => p.jobs[1].run_attempt++,
+    (p) => (p.jobs[1].head_sha = tree),
+    (p) => p.jobs[1].run_id++,
+    (p) => (p.jobs[1].name = "fake"),
+    (p) => (p.jobs[1].conclusion = "skipped"),
+    (p) => {
+      p.jobs.pop();
+      p.total_count--;
+    },
+  ]) {
+    const copy = structuredClone(page);
+    change(copy);
+    for (const pull_requests of [[], [pull]])
+      assert.throws(() => check({ ...run, pull_requests }, pull, tree, copy));
   }
 });

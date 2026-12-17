@@ -7,12 +7,28 @@ permissions:
   contents: read
 jobs:
   package:
+    outputs:
+      receipt: ${{ steps.checkout-proof.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: checkout-proof
+        if: github.event_name == 'pull_request'
+        env:
+          PR: ${{ github.event.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file -p HEAD | sed '/^$/q' | sed -n 's/^parent //p')" = "$(printf '%s\n%s' "$BASE" "$HEAD_SHA")"
+          tree=$(git rev-parse 'HEAD^{tree}')
+          record="package-ci-v1 $GITHUB_EVENT_NAME $GITHUB_REPOSITORY_ID $PR $BASE $HEAD_SHA $tree $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT"
+          digest=$(printf %s "$record" | sha256sum | cut -d' ' -f1)
+          printf '`%s`\n\nSHA-256 `%s`\n' "$record" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -28,3 +44,14 @@ jobs:
       - run: python -m pip install Pillow==13.0.0
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
       - run: pnpm test:packed
+
+  receipt:
+    if: github.event_name == 'pull_request'
+    needs: package
+    name: Package receipt ${{ needs.package.outputs.receipt }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          DIGEST: ${{ needs.package.outputs.receipt }}
+        run: '[[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]'

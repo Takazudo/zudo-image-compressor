@@ -240,4 +240,15 @@ export function provenance(bundle, bytes, sha, v) {
   assert.deepEqual(build.resolvedDependencies, [
     { uri: "git+" + url + "@refs/heads/main", digest: { gitCommit: sha } },
   ]);
+  const invocation = proof.predicate.runDetails.metadata.invocationId;
+  const prefix = url + "/actions/runs/";
+  assert(invocation.startsWith(prefix));
+  const match = /^([1-9]\d*)\/attempts\/1$/.exec(
+    invocation.slice(prefix.length),
+  );
+  assert(
+    match && Number.isSafeInteger(Number(match[1])),
+    "Wrong provenance invocation",
+  );
+  return Number(match[1]);
 }
