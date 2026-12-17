@@ -10,8 +10,12 @@ function receipt(facts, archive) {
     pr,
     head,
     base,
+    tree,
     prCI,
+    prCIAttempt,
+    prReceipt,
     mainCI,
+    mainCIAttempt,
     rehearsal,
     digest,
     run,
@@ -28,8 +32,12 @@ function receipt(facts, archive) {
     pr,
     base,
     head,
+    tree,
     prCI,
+    prCIAttempt,
+    prReceipt,
     mainCI,
+    mainCIAttempt,
     rehearsal,
     package: name,
     version,
@@ -37,10 +45,20 @@ function receipt(facts, archive) {
     digest,
   };
   assert.deepEqual(facts, record);
-  for (const sha of [source, base, head]) assert.match(sha, /^[a-f0-9]{40}$/);
-  for (const id of [pr, prCI, mainCI, rehearsal, run])
+  for (const sha of [source, base, head, tree])
+    assert.match(sha, /^[a-f0-9]{40}$/);
+  for (const id of [
+    pr,
+    prCI,
+    mainCI,
+    rehearsal,
+    run,
+    prCIAttempt,
+    mainCIAttempt,
+  ])
     assert(Number.isSafeInteger(id) && id > 0);
   assert.equal(new Set([prCI, mainCI, rehearsal, run]).size, 4);
+  assert.match(prReceipt, /^[a-f0-9]{64}$/);
   assert(Buffer.isBuffer(archive) && archive.length);
   assert.equal(hash(archive), digest);
   return {

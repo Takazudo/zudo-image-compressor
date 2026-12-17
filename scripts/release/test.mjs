@@ -21,7 +21,12 @@ import {
   registry,
   channel,
 } from "./policy.mjs";
-import { authority, versionOnly } from "./binding.mjs";
+import {
+  authority,
+  versionOnly,
+  ciDigest,
+  ci as verifyCI,
+} from "./binding.mjs";
 const v = "0.1.0";
 const pkg = {
   name,
@@ -347,7 +352,17 @@ test("no automatic trigger, local submission or resume publication", () => {
     ".github/workflows/rehearse-release-boundary.yml",
     "scripts/release/provider-trial.yml",
   ]) {
-    const rehearsal = readFileSync(path, "utf8");
+    const [rehearsal, inspection] = readFileSync(path, "utf8").split(
+      "\n  protections:",
+    );
+    if (path.startsWith(".")) {
+      assert.match(inspection, /actions: read\s+contents: read/);
+      assert.doesNotMatch(
+        inspection,
+        /: write|id-token|environment:|npm publish|secrets\./,
+      );
+      assert.match(inspection, /requireDeploymentPolicy\(\)/);
+    }
     assert.doesNotMatch(
       rehearsal,
       /id-token:|npm publish|secrets\.|uses: actions\/checkout/,
@@ -409,7 +424,11 @@ test("real Git fixture binds admission and recovers only original registry bytes
   write("package.json", JSON.stringify({ ...meta, version: "0.2.0" }));
   const later = commit();
   const branch = "release/v" + v;
-  const side = (ref, sha) => ({ ref, sha, repo: { id: 123, full_name: repo } });
+  const side = (ref, sha) => ({
+    ref,
+    sha,
+    repo: { id: 1500327437, full_name: repo },
+  });
   const pull = {
     number: 3,
     merged: true,
@@ -434,8 +453,11 @@ test("real Git fixture binds admission and recovers only original registry bytes
     conclusion: "success",
     id: event === "push" ? 2 : 1,
     path: ".github/workflows/ci.yml",
-    head_repository: { full_name: repo },
-    pull_requests: [pull],
+    repository,
+    head_repository: repository,
+    workflow_id: 457646358,
+    run_attempt: 1,
+    pull_requests: [],
   });
   const jobPath = "/actions/runs/43/attempts/1/jobs?per_page=100";
   const oid = "a".repeat(40);
@@ -453,8 +475,12 @@ test("real Git fixture binds admission and recovers only original registry bytes
       pr: 3,
       base,
       head: sha,
+      tree,
       prCI: 1,
+      prCIAttempt: 1,
+      prReceipt: ciDigest(pull, tree, 1, 1),
       mainCI: 2,
+      mainCIAttempt: 1,
       rehearsal: 42,
       package: name,
       version: v,
@@ -501,10 +527,35 @@ test("real Git fixture binds admission and recovers only original registry bytes
     "&head_sha=" +
     sha +
     "&per_page=1";
-  routes[ciPath("pull_request")] = {
-    workflow_runs: [ci("pull_request", branch)],
+  const marker = "/git/ref/tags/" + tag;
+  routes[marker] = {
+    ref: "refs/tags/" + tag,
+    object: { type: "tag", sha: oid },
   };
-  routes[ciPath("push")] = { workflow_runs: [ci("push", "main")] };
+  routes["/git/tags/" + oid] = { message };
+  for (const [event, ref] of [
+    ["pull_request", branch],
+    ["push", "main"],
+  ]) {
+    const run = ci(event, ref);
+    routes[ciPath(event)] = { workflow_runs: [run] };
+    const path = "/actions/runs/" + run.id + "/attempts/1";
+    routes[path] = run;
+    const jobs = [
+      "package",
+      ...(event === "push"
+        ? []
+        : ["Package receipt " + ciDigest(pull, tree, 1, 1)]),
+    ].map((name) => ({
+      name,
+      run_id: run.id,
+      run_attempt: 1,
+      head_sha: sha,
+      status: "completed",
+      conclusion: "success",
+    }));
+    routes[path + "/jobs?per_page=100"] = { jobs, total_count: jobs.length };
+  }
   write(
     "gh",
     `#!/usr/bin/env node
@@ -552,6 +603,8 @@ console.log(JSON.stringify(routes[url]))
     const data = structuredClone(routes);
     data["/commits/main"] = { sha: revision };
     if (mode === "resume") {
+      delete data[ciPath("pull_request")];
+      delete data[ciPath("push")];
       data["/actions/runs/44"] = { ...data["/actions/runs/43"], id: 44 };
       Object.assign(data["/actions/runs/43"], {
         head_sha: sha,
@@ -718,6 +771,13 @@ console.log(JSON.stringify(routes[url]))
   ])
     assert.throws(() => call("resume", {}, mutate));
   for (const change of [
+    (d) => delete d[marker],
+    (d) =>
+      (d["/git/tags/" + oid].message = JSON.stringify({
+        ...JSON.parse(message),
+        prCIAttempt: 2,
+      })),
+    (d) => (d["/actions/runs/1/attempts/1"].id = 123),
     (d) => delete d["/releases/tags/v" + v],
     (d) => (d["/releases/tags/v" + v].body = "other"),
     (d) => (d["/releases/tags/v" + v].draft = true),
@@ -917,5 +977,79 @@ test("missing main or immutable tag protections stop deployment", async () => {
     const data = policies();
     change(data["/rulesets/1"], data["/rules/branches/main?per_page=100"][0]);
     assert.throws(() => check(data));
+  }
+});
+
+test("post-merge CI needs an exact checkout receipt even with an association", () => {
+  const sha = "a".repeat(40),
+    tree = "b".repeat(40);
+  const pull = {
+    number: 17,
+    base: { repo: repository, sha: "c".repeat(40), ref: "main" },
+    head: { repo: repository, sha, ref: "release/v0.1.0" },
+  };
+  const run = {
+    id: 11,
+    run_attempt: 2,
+    workflow_id: 457646358,
+    path: ".github/workflows/ci.yml",
+    repository,
+    head_repository: repository,
+    head_sha: sha,
+    head_branch: pull.head.ref,
+    event: "pull_request",
+    status: "completed",
+    conclusion: "success",
+    pull_requests: [],
+  };
+  const digest = ciDigest(pull, tree, 11, 2);
+  const page = {
+    total_count: 2,
+    jobs: ["package", "Package receipt " + digest].map((name) => ({
+      name,
+      run_id: 11,
+      run_attempt: 2,
+      head_sha: sha,
+      status: "completed",
+      conclusion: "success",
+    })),
+  };
+  const check = (r = run, p = pull, t = tree, j = page) =>
+    verifyCI(r, "pull_request", p, sha, t, j);
+  assert.equal(check(), digest);
+  assert.equal(check({ ...run, pull_requests: [pull] }), digest);
+  for (const change of [
+    { id: 12 },
+    { run_attempt: 3 },
+    { workflow_id: 1 },
+    { repository: { ...repository, id: 4 } },
+    { path: "other" },
+    { pull_requests: [{ ...pull, number: 20 }] },
+  ])
+    assert.throws(() => check({ ...run, ...change }));
+  for (const change of [
+    { number: 1 },
+    { base: { ...pull.base, sha } },
+    { head: { ...pull.head, sha: tree } },
+  ])
+    assert.throws(() => check(run, { ...pull, ...change }));
+  assert.throws(() => check(run, pull, sha));
+  for (const change of [
+    (p) => p.total_count++,
+    (p) => (p.jobs[0].conclusion = "failure"),
+    (p) => p.jobs[1].run_attempt++,
+    (p) => (p.jobs[1].head_sha = tree),
+    (p) => p.jobs[1].run_id++,
+    (p) => (p.jobs[1].name = "fake"),
+    (p) => (p.jobs[1].conclusion = "skipped"),
+    (p) => {
+      p.jobs.pop();
+      p.total_count--;
+    },
+  ]) {
+    const copy = structuredClone(page);
+    change(copy);
+    for (const pull_requests of [[], [pull]])
+      assert.throws(() => check({ ...run, pull_requests }, pull, tree, copy));
   }
 });

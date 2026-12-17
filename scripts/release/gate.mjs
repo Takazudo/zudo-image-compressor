@@ -103,24 +103,48 @@ function tagState() {
   }
   return ref;
 }
-function checkSource() {
+function checkSource(pinned) {
   main();
   const pull = acceptedTree(api, git, pr, sha, v);
-  const runs = {};
-  for (const [event, revision] of [
-    ["pull_request", pull.head.sha],
-    ["push", sha],
+  const tree = git("rev-parse", sha + "^{tree}");
+  const runs = { tree };
+  for (const [event, revision, key] of [
+    ["pull_request", pull.head.sha, "prCI"],
+    ["push", sha, "mainCI"],
   ]) {
-    const [run] = api(
-      "/actions/workflows/ci.yml/runs?event=" +
-        event +
-        "&head_sha=" +
-        revision +
-        "&per_page=1",
-    ).workflow_runs;
-    ci(run, event, pull, sha);
-    runs[event] = run.id;
-    report(event + " CI " + runLink(run.id));
+    const attemptKey = key + "Attempt";
+    let run;
+    if (pinned) {
+      // Only use the unverified annotation as a locator. Reconstruct the
+      // complete record and require byte equality in verifyOriginal below.
+      const id = pinned[key],
+        attempt = pinned[attemptKey];
+      for (const n of [id, attempt]) assert(Number.isSafeInteger(n) && n > 0);
+      run = api("/actions/runs/" + id + "/attempts/" + attempt);
+      assert.equal(run.id, id);
+      assert.equal(run.run_attempt, attempt);
+    } else {
+      [run] = api(
+        "/actions/workflows/ci.yml/runs?event=" +
+          event +
+          "&head_sha=" +
+          revision +
+          "&per_page=1",
+      ).workflow_runs;
+    }
+    const path = "/actions/runs/" + run.id + "/attempts/" + run.run_attempt;
+    const digest = ci(
+      run,
+      event,
+      pull,
+      sha,
+      tree,
+      api(path + "/jobs?per_page=100"),
+    );
+    runs[key] = run.id;
+    runs[attemptKey] = run.run_attempt;
+    if (digest) runs.prReceipt = digest;
+    report(event + " CI " + url + path + (digest ? " SHA-256 " + digest : ""));
   }
   tagState();
   if (mode !== "dry-run") {
@@ -160,8 +184,7 @@ function checkSource() {
       pr: Number(pr),
       base: pull.base.sha,
       head: pull.head.sha,
-      prCI: runs.pull_request,
-      mainCI: runs.push,
+      ...runs,
       rehearsal: Number(dry),
       package: name,
       version: v,
@@ -250,7 +273,12 @@ if (step === "policy") {
 } else if (step === "recover") {
   assert.equal(mode, "resume");
   ownerRequest();
-  const facts = checkSource();
+  const marker = api("/git/ref/tags/release-attempt/" + tag);
+  assert.equal(marker.ref, "refs/tags/release-attempt/" + tag);
+  assert.equal(marker.object.type, "tag");
+  assert.match(marker.object.sha, /^[a-f0-9]{40}$/);
+  const pinned = JSON.parse(api("/git/tags/" + marker.object.sha).message);
+  const facts = checkSource(pinned);
   const original = await get(
     "/" + name + "/-/zudo-image-compressor-" + v + ".tgz",
     true,
@@ -270,6 +298,7 @@ if (step === "policy") {
     originalFacts,
     original,
   );
+  assert.equal(oid, marker.object.sha);
   report("Original claim " + oid + " " + runLink(run));
   assert(
     tagState(),
