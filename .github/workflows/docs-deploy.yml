@@ -1,0 +1,109 @@
+name: Docs deployment candidate
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', '.github/workflows/docs-deploy.yml', '.github/workflows/docs-checks.yml']
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: compressor-docs-production
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    outputs:
+      docs: ${{ steps.admit.outputs.docs }}
+      artifact: ${{ steps.admit.outputs.artifact }}
+      digest: ${{ steps.admit.outputs.digest }}
+      zip: ${{ steps.admit.outputs.zip }}
+    if: github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - name: Independently reproduce the tested archive
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm run check:prebuilt
+          node scripts/prebuilt.js > "$RUNNER_TEMP/SHA256SUMS"
+          bash scripts/handoff.sh
+      - id: admit
+        run: node scripts/admit.js "$RUNNER_TEMP/docs-handoff/production.tar.gz" | tee "$RUNNER_TEMP/initial" "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.admit.outputs.docs }}
+          artifact-ids: ${{ steps.admit.outputs.artifact }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/retained
+      - name: Verify retained bytes and recheck admission
+        run: |
+          cmp "$RUNNER_TEMP/retained/production.tar.gz" "$RUNNER_TEMP/docs-handoff/production.tar.gz"
+          cmp "$RUNNER_TEMP/retained/SHA256SUMS" "$RUNNER_TEMP/docs-handoff/SHA256SUMS"
+          grep -Fx "Source $GITHUB_SHA" "$RUNNER_TEMP/retained/receipt.txt"
+          grep -Fx "Tree $(git rev-parse 'HEAD^{tree}')" "$RUNNER_TEMP/retained/receipt.txt"
+          grep -Fx "Docs $(git rev-parse HEAD:docs)" "$RUNNER_TEMP/retained/receipt.txt"
+          grep -Fx "Run ${{ steps.admit.outputs.docs }} attempt 1" "$RUNNER_TEMP/retained/receipt.txt"
+          node scripts/admit.js "$RUNNER_TEMP/retained/production.tar.gz" > "$RUNNER_TEMP/final"
+          cmp "$RUNNER_TEMP/initial" "$RUNNER_TEMP/final"
+
+  # Activation requires a separate review, provider drift checks and an
+  # approved main-only credential boundary. No repository variable can opt in.
+  rollout:
+    if: ${{ false }}
+    needs: candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: docs-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: docs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.candidate.outputs.docs }}
+          artifact-ids: ${{ needs.candidate.outputs.artifact }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/retained
+      - name: Recheck the admitted archive before extraction
+        env:
+          EXPECTED: ${{ needs.candidate.outputs.digest }}
+          ARTIFACT: ${{ needs.candidate.outputs.artifact }}
+          ZIP: ${{ needs.candidate.outputs.zip }}
+        run: |
+          archive="$RUNNER_TEMP/retained/production.tar.gz"
+          echo "$EXPECTED  $archive" | sha256sum --check
+          mkdir "$RUNNER_TEMP/production"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/production"
+          node docs/scripts/admit.js "$archive" > "$RUNNER_TEMP/readback"
+          grep -Fx "artifact=$ARTIFACT" "$RUNNER_TEMP/readback"
+          grep -Fx "zip=$ZIP" "$RUNNER_TEMP/readback"
+      - name: Deploy only the verified Build Output
+        working-directory: ${{ runner.temp }}/production
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?}" "${CLOUDFLARE_API_TOKEN:?}"
+          "$GITHUB_WORKSPACE/docs/node_modules/.bin/cf" deploy --prebuilt --mode production --message "$GITHUB_SHA"
