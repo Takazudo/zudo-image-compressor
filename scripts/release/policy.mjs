@@ -65,11 +65,65 @@ export function metadata(pkg, v) {
   for (const field of ["preinstall", "install", "postinstall"])
     assert(!pkg.scripts?.[field]);
 }
-export function source(v) {
-  metadata(read("package.json"), v);
-  assert.equal(read("package.json").packageManager, "pnpm@11.25.0");
-  assert(readFileSync("pnpm-lock.yaml", "utf8").includes("lockfileVersion:"));
-  const notes = readFileSync("CHANGELOG.md", "utf8").split(/^## /m)[1];
+export function identity(pkg, approved) {
+  metadata(pkg, approved.version);
+  metadata(approved, approved.version);
+  for (const key of [
+    "name",
+    "version",
+    "type",
+    "license",
+    "repository",
+    "exports",
+    "main",
+    "types",
+    "module",
+    "browser",
+    "sideEffects",
+    "bin",
+    "dependencies",
+    "peerDependencies",
+    "peerDependenciesMeta",
+    "optionalDependencies",
+    "bundledDependencies",
+    "bundleDependencies",
+  ]) {
+    const normalize = (value) =>
+      [
+        "dependencies",
+        "peerDependencies",
+        "peerDependenciesMeta",
+        "optionalDependencies",
+      ].includes(key) && value === undefined
+        ? {}
+        : value;
+    assert.deepEqual(
+      normalize(pkg[key]),
+      normalize(approved[key]),
+      "Unexpected " + key,
+    );
+  }
+  assert.equal(
+    JSON.stringify(pkg.exports),
+    JSON.stringify(approved.exports),
+    "Export condition order changed",
+  );
+}
+export function registryIdentity(pack) {
+  assert.equal(pack.name, name);
+  assert.equal(pack._id, name);
+  assert(pack.versions && pack["dist-tags"]);
+  for (const [version, pkg] of Object.entries(pack.versions)) {
+    assert.equal(pkg.name, name);
+    assert.equal(pkg.version, version);
+    assert.equal(pkg._id, name + "@" + version);
+  }
+}
+export function source(v, load = (path) => readFileSync(path, "utf8")) {
+  metadata(JSON.parse(load("package.json")), v);
+  assert.equal(JSON.parse(load("package.json")).packageManager, "pnpm@11.25.0");
+  assert(load("pnpm-lock.yaml").includes("lockfileVersion:"));
+  const notes = load("CHANGELOG.md").split(/^## /m)[1];
   assert(
     notes?.startsWith(v + "\n") && notes.slice(v.length).trim(),
     "Missing version notes",
@@ -79,6 +133,7 @@ export function source(v) {
 export const channel = (v) => (parse(v).length === 4 ? "next" : "latest");
 export function available(pack, v) {
   parse(v);
+  registryIdentity(pack);
   assert(greater(v, "0.0.0"));
   assert(
     pack?.name === name && pack.versions && pack["dist-tags"],
@@ -123,11 +178,12 @@ export async function get(path, binary = false, missing = false) {
 }
 export const record = (missing = false) =>
   get("/" + name.replace("/", "%2f"), false, missing);
-export function published(pack, v, bytes) {
-  assert.equal(pack.name, name);
+export function published(pack, v, bytes, approved) {
+  registryIdentity(pack);
+  assert.equal(approved.version, v);
   assert.equal(pack["dist-tags"][channel(v)], v);
   const pkg = pack.versions[v];
-  metadata(pkg, v);
+  identity(pkg, approved);
   assert.equal(pkg.dist.integrity, "sha512-" + hash(bytes, "sha512", "base64"));
   assert.equal(
     pkg.dist.tarball,
@@ -143,7 +199,7 @@ export function published(pack, v, bytes) {
   );
   return pkg.dist;
 }
-export function provenance(bundle, bytes, sha) {
+export function provenance(bundle, bytes, sha, v) {
   const type = "https://slsa.dev/provenance/v1";
   const proofs = bundle.attestations.filter(
     (item) => item.predicateType === type,
@@ -153,13 +209,20 @@ export function provenance(bundle, bytes, sha) {
     Buffer.from(proofs[0].bundle.dsseEnvelope.payload, "base64"),
   );
   assert.equal(proof.predicateType, type);
-  assert.equal(proof.subject.length, 1);
-  assert.equal(proof.subject[0].digest.sha512, hash(bytes, "sha512"));
+  parse(v);
+  assert.deepEqual(proof.subject, [
+    {
+      name: "pkg:npm/" + name.replace("@", "%40") + "@" + v,
+      digest: { sha512: hash(bytes, "sha512") },
+    },
+  ]);
   const build = proof.predicate.buildDefinition;
   assert.deepEqual(build.externalParameters.workflow, {
     path: workflow,
     ref: "refs/heads/main",
     repository: url,
   });
-  assert.equal(build.resolvedDependencies[0].digest.gitCommit, sha);
+  assert.deepEqual(build.resolvedDependencies, [
+    { uri: "git+" + url + "@refs/heads/main", digest: { gitCommit: sha } },
+  ]);
 }

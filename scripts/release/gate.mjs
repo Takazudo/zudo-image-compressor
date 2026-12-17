@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import {
   repo,
   url,
@@ -16,6 +16,7 @@ import {
   registry,
   channel,
 } from "./policy.mjs";
+import { acceptedTree, ci, authority } from "./binding.mjs";
 import { smoke } from "./smoke.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 const {
@@ -48,15 +49,21 @@ assert.equal(
   "1",
   "Dispatch a new run instead of rerunning jobs",
 );
-assert.equal(GITHUB_SHA, sha);
-assert.match(sha, /^[a-f0-9]{40}$/);
 assert.equal(
-  execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
-  sha,
+  process.env.GITHUB_WORKFLOW_REF,
+  repo + "/" + workflow + "@refs/heads/main",
 );
+assert.match(sha, /^[a-f0-9]{40}$/);
+const git = (...args) =>
+  execFileSync("git", args, { encoding: "utf8" }).trimEnd();
+assert.equal(git("rev-parse", "HEAD"), GITHUB_SHA);
+if (mode === "resume") git("merge-base", "--is-ancestor", sha, GITHUB_SHA);
+else assert.equal(GITHUB_SHA, sha);
+const load = (path) => git("show", sha + ":" + path);
+const approved = JSON.parse(load("package.json"));
 assert.match(pr, /^[1-9]\d*$/);
 assert(["dry-run", "publish", "resume"].includes(mode));
-const notes = source(v);
+const notes = source(v, load);
 const distTag = channel(v);
 const title = "Release dry-run " + v + " PR " + pr;
 if (mode !== "dry-run") {
@@ -64,7 +71,7 @@ if (mode !== "dry-run") {
   assert.match(digest, /^[a-f0-9]{64}$/);
 }
 function main() {
-  assert.equal(api("/commits/main").sha, sha, "Main advanced");
+  assert.equal(api("/commits/main").sha, GITHUB_SHA, "Main advanced");
 }
 function tagState() {
   const refs = api("/git/matching-refs/tags/" + tag);
@@ -78,28 +85,7 @@ function tagState() {
 }
 function checkSource() {
   main();
-  const pull = api("/pulls/" + pr);
-  assert(
-    pull.merged &&
-      pull.base.ref === "main" &&
-      pull.head.repo.full_name === repo &&
-      pull.head.ref === "release/" + tag,
-  );
-  assert.equal(pull.merge_commit_sha, sha);
-  const changes = api("/pulls/" + pr + "/files");
-  assert.equal(changes.length, pull.changed_files);
-  const paths = changes.map((f) => f.filename);
-  assert(paths.includes("package.json") && paths.includes("CHANGELOG.md"));
-  assert(
-    changes.every(
-      (f) =>
-        ["added", "modified"].includes(f.status) &&
-        ["package.json", "CHANGELOG.md", "scripts/release/files.json"].includes(
-          f.filename,
-        ),
-    ),
-    "Release PR must be metadata only",
-  );
+  const pull = acceptedTree(api, git, pr, sha, v);
   for (const [event, revision] of [
     ["pull_request", pull.head.sha],
     ["push", sha],
@@ -111,14 +97,7 @@ function checkSource() {
         revision +
         "&per_page=1",
     ).workflow_runs;
-    assert(
-      run &&
-        run.status === "completed" &&
-        run.conclusion === "success" &&
-        run.head_sha === revision &&
-        run.head_branch === (event === "push" ? "main" : pull.head.ref),
-      "Missing successful " + event + " CI",
-    );
+    ci(run, event, pull, sha);
     report(event + " CI " + runLink(run.id));
   }
   tagState();
@@ -133,6 +112,16 @@ function checkSource() {
         run.run_attempt === 1 &&
         run.display_title === title,
       "Wrong rehearsal",
+    );
+    const jobs = api("/actions/runs/" + dry + "/jobs?per_page=100").jobs;
+    assert(
+      jobs.some(
+        (job) =>
+          job.name === "Rehearsed SHA256 " + digest &&
+          job.conclusion === "success" &&
+          job.head_sha === sha,
+      ),
+      "Missing digest receipt",
     );
     report("Approved rehearsal " + runLink(dry));
   }
@@ -153,12 +142,13 @@ async function verify(bytes) {
       pending: true,
     });
   }
-  const dist = published(pack, v, bytes);
+  const dist = published(pack, v, bytes, approved);
   assert((await get(dist.tarball.slice(registry.length), true)).equals(bytes));
   provenance(
     await get(dist.attestations.url.slice(registry.length)),
     bytes,
     sha,
+    v,
   );
   report("Verified " + dist.integrity + " " + dist.attestations.url);
 }
@@ -172,7 +162,20 @@ async function before() {
 }
 if (step === "admit") {
   checkSource();
-  if (mode !== "resume") await before();
+  assert.notEqual(mode, "resume");
+  await before();
+} else if (step === "recover") {
+  assert.equal(mode, "resume");
+  authority(api, id, mode, GITHUB_SHA);
+  checkSource();
+  const original = await get(
+    "/" + name + "/-/zudo-image-compressor-" + v + ".tgz",
+    true,
+  );
+  assert.equal(hash(original), digest, "Registry bytes differ from rehearsal");
+  await verify(original);
+  writeFileSync(file, original, { flag: "wx" });
+  report("Recovered approved bytes from npm for " + sha + " at " + digest);
 } else {
   const bytes = readFileSync(file);
   const actual = hash(bytes);
@@ -194,11 +197,13 @@ if (step === "admit") {
           bytes.equals(readFileSync(process.argv[4])),
           "Rebuild differs from rehearsal",
         );
-      await smoke(v, file);
+      await smoke(approved, file);
+      appendFileSync(process.env.GITHUB_OUTPUT, "digest=" + actual + "\n");
       break;
     case "submit":
       assert.equal(mode, "publish");
       checkSource();
+      authority(api, id, mode, GITHUB_SHA);
       await before();
       main();
       appendFileSync(process.env.GITHUB_OUTPUT, "channel=" + distTag + "\n");
@@ -218,13 +223,14 @@ if (step === "admit") {
           await sleep(12000);
         }
       }
-      await smoke(v);
+      await smoke(approved);
       report("Public install, signatures, TypeScript and browser passed.");
       break;
     case "finish": {
       assert.notEqual(mode, "dry-run");
       await verify(bytes);
       checkSource();
+      authority(api, id, mode, GITHUB_SHA);
       if (!tagState())
         api("/git/refs", "-f", "ref=refs/tags/" + tag, "-f", "sha=" + sha);
       const ref = api("/git/ref/tags/" + tag);

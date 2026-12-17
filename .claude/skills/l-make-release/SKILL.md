@@ -7,5 +7,5 @@ Read [RELEASE.md](../../../RELEASE.md) in full before making changes. It is the 
 
 - With no version, judge patch or minor from the changes. Accept an explicit version, patch, minor, major or X.Y.Z-next.N. Obtain explicit confirmation of the exact major version before preparation.
 - With `--confirm`, pause after the accepted main rehearsal and present its evidence. Wait for approval before live dispatch.
-- With `resume`, reconcile public state first. Use the readback-only publication recovery route in RELEASE.md. Never resubmit an uncertain publication.
+- Use the protected npm-release job only after CI and independent GitHub authorization. With `resume`, reconcile public state first and require separate release-recovery approval against the original PR, source SHA and digest receipt. Use the readback-only publication recovery route in RELEASE.md. Never resubmit an uncertain publication.
 - Stop at failed gates and report the missing evidence. Never change account settings, handle bootstrap credentials, run a local publish or push a tag. Return the delivery report specified in RELEASE.md.

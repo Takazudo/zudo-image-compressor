@@ -26,6 +26,7 @@ env:
   APPROVED: ${{ inputs.digest }}
 jobs:
   candidate:
+    if: inputs.mode != 'resume'
     uses: ./.github/workflows/release-candidate.yml
     permissions:
       actions: read
@@ -38,8 +39,74 @@ jobs:
       mode: ${{ inputs.mode }}
       rehearsal: ${{ inputs.rehearsal }}
       digest: ${{ inputs.digest }}
-  publish:
+  receipt:
     needs: candidate
+    if: inputs.mode == 'dry-run'
+    name: Rehearsed SHA256 ${{ needs.candidate.outputs.digest }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          DIGEST: ${{ needs.candidate.outputs.digest }}
+        run: '[[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]'
+  policy:
+    if: inputs.mode != 'dry-run' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Require existing protected environment before deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$MODE" in
+            publish) target=npm-release ;;
+            resume) target=release-recovery ;;
+            *) exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/environments/$target" |
+            jq -e --arg target "$target" '
+              .name == $target and
+              .deployment_branch_policy.custom_branch_policies == true and
+              any(.protection_rules[];
+                .type == "required_reviewers" and
+                .prevent_self_review == true and (.reviewers | length) > 0)'
+  recover:
+    needs: policy
+    if: inputs.mode == 'resume' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'
+    environment: release-recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - run: bash scripts/release/setup.sh
+      - name: Reconcile the exact published bytes without resubmission
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/candidate"
+          node scripts/release/gate.mjs recover "$RUNNER_TEMP/candidate/package.tgz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate/package.tgz
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: [candidate, policy]
+    environment: npm-release
     if: inputs.mode == 'publish' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -52,6 +119,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -82,11 +150,11 @@ jobs:
           done
           npm publish ./package.tgz --tag "$CHANNEL" --access public --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org --userconfig="$(mktemp)" --globalconfig="$(mktemp)"
   verify:
-    needs: [candidate, publish]
+    needs: [candidate, publish, recover]
     if: >-
-      !cancelled() && needs.candidate.result == 'success' &&
-      ((inputs.mode == 'publish' && needs.publish.result == 'success') ||
-       (inputs.mode == 'resume' && needs.publish.result == 'skipped'))
+      !cancelled() &&
+      ((inputs.mode == 'publish' && needs.candidate.result == 'success' && needs.publish.result == 'success') ||
+       (inputs.mode == 'resume' && needs.recover.result == 'success' && needs.publish.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -95,6 +163,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -124,6 +193,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

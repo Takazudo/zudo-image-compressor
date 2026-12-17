@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   available,
+  identity,
+  repo,
   choose,
   provenance,
   hash,
@@ -19,6 +21,7 @@ import {
   registry,
   channel,
 } from "./policy.mjs";
+import { authority, versionOnly } from "./binding.mjs";
 const v = "0.1.0";
 const pkg = {
   name,
@@ -26,10 +29,18 @@ const pkg = {
   type: "module",
   repository: { type: "git", url: "git+" + url + ".git" },
   license: "MIT",
+  exports: { ".": { types: "./index.d.ts", default: "./index.js" } },
 };
 const staged = {
   name,
-  versions: { [placeholder]: {} },
+  _id: name,
+  versions: {
+    [placeholder]: {
+      name,
+      version: placeholder,
+      _id: name + "@" + placeholder,
+    },
+  },
   "dist-tags": { latest: placeholder },
 };
 test("stable defaults, next, promotion and explicit major", () => {
@@ -76,55 +87,120 @@ test("no alternate package, registry or repository", () => {
   ])
     assert.throws(() => metadata({ ...pkg, ...change }, v));
 });
-test("compare public metadata, SRI, workflow, source and SLSA subject", () => {
-  const bytes = Buffer.from("fixture");
-  const type = "https://slsa.dev/provenance/v1";
-  const dist = {
-    integrity: "sha512-" + hash(bytes, "sha512", "base64"),
-    tarball: registry + "/" + name + "/-/zudo-image-compressor-" + v + ".tgz",
-    attestations: {
-      url:
-        registry +
-        "/-/npm/v1/attestations/@takazudo%2fzudo-image-compressor@" +
-        v,
-      provenance: { predicateType: type },
+const bytes = Buffer.from("neutral rehearsal bytes");
+const type = "https://slsa.dev/provenance/v1";
+const dist = {
+  integrity: "sha512-" + hash(bytes, "sha512", "base64"),
+  tarball: registry + "/" + name + "/-/zudo-image-compressor-" + v + ".tgz",
+  attestations: {
+    url:
+      registry +
+      "/-/npm/v1/attestations/@takazudo%2fzudo-image-compressor@" +
+      v,
+    provenance: { predicateType: type },
+  },
+};
+const pack = {
+  name,
+  _id: name,
+  versions: { [v]: { ...pkg, _id: name + "@" + v, dist } },
+  "dist-tags": { latest: v },
+};
+function bundle(sha, override = {}) {
+  const proof = {
+    predicateType: type,
+    subject: [
+      {
+        name: "pkg:npm/%40takazudo/zudo-image-compressor@" + v,
+        digest: { sha512: hash(bytes, "sha512") },
+      },
+    ],
+    predicate: {
+      buildDefinition: {
+        externalParameters: {
+          workflow: { path: workflow, ref: "refs/heads/main", repository: url },
+        },
+        resolvedDependencies: [
+          {
+            uri: "git+" + url + "@refs/heads/main",
+            digest: { gitCommit: sha },
+          },
+        ],
+      },
     },
   };
-  const pack = {
-    name,
-    versions: { [v]: { ...pkg, dist } },
-    "dist-tags": { latest: v },
-  };
-  published(pack, v, bytes);
-  assert.throws(() => published(pack, v, Buffer.from("bad")));
-  assert.throws(() =>
-    published({ ...pack, "dist-tags": { latest: placeholder } }, v, bytes),
+  Object.assign(proof.subject[0], override.subject);
+  Object.assign(
+    proof.predicate.buildDefinition.resolvedDependencies[0],
+    override.source,
   );
-  const build = {
-    externalParameters: {
-      workflow: { path: workflow, ref: "refs/heads/main", repository: url },
-    },
-    resolvedDependencies: [{ digest: { gitCommit: "sha" } }],
+  Object.assign(
+    proof.predicate.buildDefinition.externalParameters.workflow,
+    override.workflow,
+  );
+  const payload = Buffer.from(JSON.stringify(proof)).toString("base64");
+  return {
+    attestations: [
+      { predicateType: type, bundle: { dsseEnvelope: { payload } } },
+    ],
   };
-  function bundle() {
-    const payload = Buffer.from(
-      JSON.stringify({
-        predicateType: type,
-        subject: [{ digest: { sha512: hash(bytes, "sha512") } }],
-        predicate: { buildDefinition: build },
-      }),
-    ).toString("base64");
-    return {
-      attestations: [
-        { predicateType: type, bundle: { dsseEnvelope: { payload } } },
-      ],
-    };
+}
+test("release metadata only advances version", () => {
+  const base = { ...pkg, version: "0.0.0" };
+  versionOnly(base, pkg, v);
+  for (const patch of [
+    { scripts: { build: "changed" } },
+    { dependencies: { extra: "1" } },
+    { devDependencies: { extra: "1" } },
+    { exports: { ".": "./other.js" } },
+    { files: ["other"] },
+    { version: "0.2.0" },
+  ])
+    assert.throws(() => versionOnly(base, { ...pkg, ...patch }, v));
+});
+test("compare registry and installed package identities to approved source", () => {
+  published(pack, v, bytes, pkg);
+  identity({ ...pkg, dependencies: {} }, pkg);
+  for (const patch of [
+    { name: "other" },
+    { version: "0.2.0" },
+    { license: "ISC" },
+    { repository: { type: "git", url: "git+https://example.org/other.git" } },
+    { exports: { ".": "./other.js" } },
+    { exports: { ".": { default: "./index.js", types: "./index.d.ts" } } },
+    { dependencies: { unexpected: "1" } },
+    { optionalDependencies: { unexpected: "1" } },
+    { peerDependencies: { unexpected: "1" } },
+  ]) {
+    assert.throws(() => identity({ ...pkg, ...patch }, pkg));
+    assert.throws(() =>
+      published(
+        { ...pack, versions: { [v]: { ...pack.versions[v], ...patch } } },
+        v,
+        bytes,
+        pkg,
+      ),
+    );
   }
-  provenance(bundle(), bytes, "sha");
-  assert.throws(() => provenance(bundle(), bytes, "other"));
-  assert.throws(() => provenance(bundle(), Buffer.from("bad"), "sha"));
-  build.externalParameters.workflow.path = "other.yml";
-  assert.throws(() => provenance(bundle(), bytes, "sha"));
+  for (const patch of [
+    { _id: "wrong" },
+    { versions: { [v]: { ...pack.versions[v], _id: "wrong" } } },
+    { "dist-tags": { latest: placeholder } },
+  ])
+    assert.throws(() => published({ ...pack, ...patch }, v, bytes, pkg));
+  assert.throws(() => published(pack, v, Buffer.from("changed"), pkg));
+});
+test("SLSA binds exact package URL, binary, workflow and Git URI independently of npm audit", () => {
+  provenance(bundle("sha"), bytes, "sha", v);
+  for (const change of [
+    { source: { uri: "git+https://example.org/other@refs/heads/main" } },
+    { workflow: { path: "other.yml" } },
+    { subject: { name: "pkg:npm/%40takazudo/wrong@" + v } },
+    { subject: { name: "pkg:npm/%40takazudo/zudo-image-compressor@0.1.1" } },
+  ])
+    assert.throws(() => provenance(bundle("sha", change), bytes, "sha", v));
+  assert.throws(() => provenance(bundle("sha"), bytes, "other", v));
+  assert.throws(() => provenance(bundle("sha"), Buffer.from("bad"), "sha", v));
 });
 test("synthetic npm archive matches exact inventory, rejects extras, traversal and links", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "c4-fixture-"));
@@ -174,10 +250,52 @@ with tarfile.open('bad.tgz','w:gz') as tar:
     assert.throws(() => check("bad.tgz", "--list"));
   }
 });
+test("live authority rejects absent, self, bypass, wrong environment and workflow", () => {
+  const run = {
+    path: workflow,
+    head_sha: "main-sha",
+    head_branch: "main",
+    event: "workflow_dispatch",
+    run_attempt: 1,
+    actor: { id: 5 },
+    triggering_actor: { id: 6 },
+  };
+  const reject = (reviews, patch = {}) =>
+    assert.throws(() =>
+      authority(
+        (path) =>
+          path.endsWith("/approvals") ? reviews : { ...run, ...patch },
+        "12",
+        "publish",
+        "main-sha",
+      ),
+    );
+  const review = {
+    environments: [{ name: "npm-release" }],
+    state: "approved",
+    user: { id: 7, type: "User" },
+  };
+  reject([]);
+  reject([review], { path: "untrusted.yml" });
+  reject([review], { head_branch: "other" });
+  reject([review], { head_sha: "wrong" });
+  reject([{ ...review, state: "bypassed" }]);
+  reject([{ ...review, environments: [{ name: "release-recovery" }] }]);
+  for (const id of [5, 6]) reject([{ ...review, user: { id, type: "User" } }]);
+});
 test("no automatic trigger, local submission or resume publication", () => {
   const yaml = readFileSync(workflow, "utf8");
   assert.match(yaml, /on:\n  workflow_dispatch:/);
   assert.match(yaml, /if: inputs.mode == 'publish' && .*refs\/heads\/main/);
+  assert.match(
+    yaml,
+    /publish:\n    needs: \[candidate, policy\]\n    environment: npm-release/,
+  );
+  assert.match(
+    yaml,
+    /recover:\n    needs: policy[\s\S]*?environment: release-recovery/,
+  );
+  assert.match(yaml, /prevent_self_review == true/);
   assert.equal(yaml.match(/id-token: write/g)?.length, 1);
   assert.equal(yaml.match(/npm publish /g)?.length, 1);
   assert.match(yaml, /--provenance --ignore-scripts --fetch-retries=0/);
@@ -186,87 +304,226 @@ test("no automatic trigger, local submission or resume publication", () => {
     /: write|npm publish/,
   );
 });
-test("manual gate binds accepted PR, main, CI and successful rehearsal before any live work", (t) => {
-  const cwd = mkdtempSync(join(tmpdir(), "c4-admit-"));
+test("real Git fixture binds admission and recovers only original registry bytes after main moves and artifact expires", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "c4-history-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const sha = "a".repeat(40);
   const write = (file, value, mode = 0o600) =>
     writeFileSync(join(cwd, file), value, { mode });
-  write(
-    "package.json",
-    JSON.stringify({ ...pkg, packageManager: "pnpm@11.25.0" }),
-  );
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  const commit = () => {
+    git("add", ".");
+    git("commit", "-qm", "fixture");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  const meta = { ...pkg, packageManager: "pnpm@11.25.0" };
+  write("package.json", JSON.stringify({ ...meta, version: "0.0.0" }));
   write("pnpm-lock.yaml", "lockfileVersion: 9");
+  const base = commit();
+  write("package.json", JSON.stringify(meta));
   write("CHANGELOG.md", "# Changelog\n\n## 0.1.0\n\nInitial release");
-  write("git", "#!/bin/sh\necho " + sha, 0o700);
+  const sha = commit(),
+    tree = git("rev-parse", "HEAD^{tree}");
+  write("package.json", JSON.stringify({ ...meta, version: "0.2.0" }));
+  const later = commit();
+  const branch = "release/v" + v;
+  const side = (ref, sha) => ({ ref, sha, repo: { id: 123, full_name: repo } });
+  const pull = {
+    number: 3,
+    merged: true,
+    head: side(branch, sha),
+    base: side("main", base),
+    merge_commit_sha: sha,
+  };
+  const run = {
+    event: "workflow_dispatch",
+    path: workflow,
+    head_branch: "main",
+    head_sha: sha,
+    conclusion: "success",
+    run_attempt: 1,
+    display_title: "Release dry-run " + v + " PR 3",
+  };
+  const ci = (event, head_branch) => ({
+    event,
+    head_branch,
+    head_sha: sha,
+    status: "completed",
+    conclusion: "success",
+    id: 1,
+    path: ".github/workflows/ci.yml",
+    head_repository: { full_name: repo },
+    pull_requests: [pull],
+  });
+  const routes = {
+    ["/pulls/3"]: pull,
+    ["/commits/" + sha]: { sha, commit: { tree: { sha: tree } } },
+    ["/git/matching-refs/tags/v" + v]: [],
+    ["/actions/runs/42"]: run,
+    ["/actions/runs/42/jobs?per_page=100"]: {
+      jobs: [
+        {
+          name: "Rehearsed SHA256 " + hash(bytes),
+          conclusion: "success",
+          head_sha: sha,
+        },
+      ],
+    },
+    ["/actions/runs/43"]: {
+      ...run,
+      head_sha: later,
+      actor: { id: 1 },
+      triggering_actor: { id: 1 },
+    },
+    ["/actions/runs/43/approvals"]: [
+      {
+        state: "approved",
+        environments: [{ name: "release-recovery" }],
+        user: { id: 2, type: "User" },
+      },
+    ],
+  };
+  const ciPath = (event) =>
+    "/actions/workflows/ci.yml/runs?event=" +
+    event +
+    "&head_sha=" +
+    sha +
+    "&per_page=1";
+  routes[ciPath("pull_request")] = {
+    workflow_runs: [ci("pull_request", branch)],
+  };
+  routes[ciPath("push")] = { workflow_runs: [ci("push", "main")] };
   write(
     "gh",
     `#!/usr/bin/env node
-const path=process.argv[3]
-const branch='release/v0.1.0'
-const repo='Takazudo/zudo-image-compressor'
-const sha='${sha}'
-const fail=process.env.FAIL
-const push=path.includes('event=push')
-let value
-if(path.endsWith('/commits/main'))value={sha:fail==='main'?'wrong':sha}
-else if(path.endsWith('/pulls/3'))value={merged:true,base:{ref:'main'},head:{repo:{full_name:repo},ref:branch,sha:'pr'},merge_commit_sha:fail==='merge'?'wrong':sha,changed_files:2}
-else if(path.endsWith('/files'))value=['package.json','CHANGELOG.md'].map(filename=>({filename,status:'modified'}))
-else if(path.includes('ci.yml/runs'))value={workflow_runs:[{status:'completed',conclusion:fail==='ci'?'failure':'success',head_sha:push?sha:'pr',head_branch:push?'main':branch,id:1}]}
-else if(path.includes('matching-refs'))value=fail==='tag'?[{ref:'refs/tags/v0.1.0',object:{type:'commit',sha:'wrong'}}]:[]
-else if(path.endsWith('/runs/42'))value={event:'workflow_dispatch',path:'${workflow}',head_sha:sha,head_branch:'main',conclusion:'success',run_attempt:1,display_title:fail==='dry'?'other':'Release dry-run 0.1.0 PR 3'}
-else process.exit(1)
-console.log(JSON.stringify(value))
+const routes=JSON.parse(process.getBuiltinModule('fs').readFileSync('routes'))
+const url=process.argv[3].slice('repos/${repo}'.length)
+if(process.argv.length!==4||!Object.hasOwn(routes,url))process.exit(1)
+console.log(JSON.stringify(routes[url]))
 `,
     0o700,
   );
+  write(
+    "registry.mjs",
+    `globalThis.fetch=async url=>{
+ if(url==='${registry}/@takazudo%2fzudo-image-compressor')return Response.json(process.env.MODE==='resume'?${JSON.stringify(pack)}:${JSON.stringify(staged)})
+ if(url==='${dist.tarball}')return new Response(process.env.BAD?'substitute':${JSON.stringify(bytes.toString())})
+ if(url==='${dist.attestations.url}')return Response.json(${JSON.stringify(bundle(sha))})
+ throw Error('unexpected request')
+ }`,
+  );
+  const output = join(cwd, "result.tgz");
   const env = {
     PATH: cwd + ":" + process.env.PATH,
-    GITHUB_SHA: sha,
-    GITHUB_REPOSITORY: "Takazudo/zudo-image-compressor",
+    GITHUB_REPOSITORY: repo,
     GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: repo + "/" + workflow + "@refs/heads/main",
     GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_RUN_ID: "43",
     GITHUB_STEP_SUMMARY: join(cwd, "summary"),
-    MODE: "resume",
     REHEARSAL: "42",
-    APPROVED: "b".repeat(64),
+    APPROVED: hash(bytes),
     PR: "3",
     VERSION: v,
     SOURCE: sha,
+    NODE_OPTIONS: "--import=" + join(cwd, "registry.mjs"),
   };
-  const admit = (changes) =>
+  const call = (mode, patch = {}, change = () => {}) => {
+    const revision = mode === "resume" ? later : sha;
+    const data = structuredClone(routes);
+    data["/commits/main"] = { sha: revision };
+    change(data);
+    write("routes", JSON.stringify(data));
     execFileSync(
       process.execPath,
-      [resolve("scripts/release/gate.mjs"), "admit"],
-      { cwd, env: { ...env, ...changes }, stdio: "pipe" },
+      [
+        resolve("scripts/release/gate.mjs"),
+        mode === "resume" ? "recover" : "admit",
+        output,
+      ],
+      {
+        cwd,
+        env: { ...env, GITHUB_SHA: revision, MODE: mode, ...patch },
+        stdio: "pipe",
+      },
     );
-  admit({});
-  write(
-    "registry.mjs",
-    'globalThis.fetch=async()=>Response.json({error:"Not found"},{status:404})',
-  );
-  const missing = { NODE_OPTIONS: "--import=" + join(cwd, "registry.mjs") };
-  admit({ ...missing, MODE: "dry-run", REHEARSAL: "", APPROVED: "" });
-  assert.match(
-    readFileSync(env.GITHUB_STEP_SUMMARY, "utf8"),
-    /Registration required/,
-  );
-  assert.throws(() => admit({ ...missing, MODE: "publish" }));
-  write(
-    "registry.mjs",
-    "globalThis.fetch=async()=>Response.json({},{status:503})",
-  );
-  assert.throws(() => admit({ ...missing, MODE: "dry-run" }));
-
-  for (const FAIL of ["main", "merge", "ci", "tag", "dry"])
-    assert.throws(() => admit({ FAIL }));
-  for (const bad of [
+  };
+  git("switch", "--detach", "-q", sha);
+  call("dry-run");
+  call("publish");
+  for (const mutate of [
+    (data) => (data["/commits/main"].sha = later),
+    (data) => (data["/commits/" + sha].commit.tree.sha = "wrong"),
+    (data) => (data["/pulls/3"].merge_commit_sha = "wrong"),
+    (data) =>
+      (data[ciPath("pull_request")].workflow_runs[0].pull_requests = [
+        { ...pull, number: 5 },
+      ]),
+    (data) =>
+      (data[ciPath("pull_request")].workflow_runs[0].pull_requests = [
+        { ...pull, base: side("main", "other") },
+      ]),
+    (data) =>
+      (data[ciPath("pull_request")].workflow_runs[0].head_sha = "wrong"),
+    (data) => (data[ciPath("push")].workflow_runs[0].head_sha = "wrong"),
+    (data) => (data[ciPath("push")].workflow_runs[0].conclusion = "failure"),
+    (data) => (data["/actions/runs/42"].display_title = "other"),
+    (data) =>
+      (data["/git/matching-refs/tags/v" + v] = [
+        { ref: "refs/tags/v" + v, object: { type: "commit", sha } },
+      ]),
+  ])
+    assert.throws(() => call("publish", {}, mutate));
+  for (const patch of [
     { GITHUB_REF: "refs/heads/other" },
-    { SOURCE: "wrong" },
-    { VERSION: "0.1.1" },
+    { GITHUB_WORKFLOW_REF: "other" },
     { GITHUB_RUN_ATTEMPT: "2" },
+    { VERSION: "0.1.1" },
+    { SOURCE: later },
     { REHEARSAL: "" },
   ])
-    assert.throws(() => admit(bad));
+    assert.throws(() => call("publish", patch));
+  write(
+    "missing.mjs",
+    'globalThis.fetch=async()=>Response.json({error:"Not found"},{status:404})',
+  );
+  const missing = { NODE_OPTIONS: "--import=" + join(cwd, "missing.mjs") };
+  call("dry-run", missing);
+  assert.throws(() => call("publish", missing));
+  write(
+    "missing.mjs",
+    "globalThis.fetch=async()=>Response.json({},{status:503})",
+  );
+  assert.throws(() => call("dry-run", missing));
+  git("switch", "-q", "main");
+  assert.throws(() => call("publish"));
+  for (const mutate of [
+    (data) => (data["/actions/runs/43/approvals"] = []),
+    (data) => (data["/actions/runs/43/approvals"][0].user.id = 1),
+    (data) =>
+      (data["/actions/runs/43/approvals"][0].environments[0].name =
+        "npm-release"),
+    (data) => (data["/actions/runs/42/jobs?per_page=100"].jobs = []),
+    (data) =>
+      (data["/git/matching-refs/tags/v" + v] = [
+        { ref: "refs/tags/v" + v, object: { type: "commit", sha: later } },
+      ]),
+  ])
+    assert.throws(() => call("resume", {}, mutate));
+  assert.throws(() => call("resume", { BAD: "1" }));
+  assert.throws(() => call("resume", { APPROVED: "b".repeat(64) }));
+  call("resume");
+  assert(readFileSync(output).equals(bytes));
 });

@@ -4,9 +4,10 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { name, metadata, read, registry } from "./policy.mjs";
+import { name, identity, read, registry } from "./policy.mjs";
 
-export async function smoke(v, archive) {
+export async function smoke(approved, archive) {
+  const v = approved.version;
   const dir = mkdtempSync(join(tmpdir(), "compressor-"));
   const run = (cmd, ...args) =>
     execFileSync(cmd, args, { cwd: dir, stdio: "inherit", timeout: 120000 });
@@ -25,7 +26,7 @@ export async function smoke(v, archive) {
       archive || name + "@" + v,
     );
     const root = join(dir, "node_modules", name);
-    metadata(read(join(root, "package.json")), v);
+    identity(read(join(root, "package.json")), approved);
     if (!archive) run("npm", "audit", "signatures", "--registry=" + registry);
     writeFileSync(
       join(dir, "use.ts"),

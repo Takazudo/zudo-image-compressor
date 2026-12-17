@@ -1,6 +1,9 @@
 name: Verify release candidate
 on:
   workflow_call:
+    outputs:
+      digest:
+        value: ${{ jobs.build.outputs.digest }}
     inputs:
       version: { type: string, required: true }
       pr: { type: string, required: true }
@@ -21,12 +24,15 @@ env:
   APPROVED: ${{ inputs.digest }}
 jobs:
   build:
+    outputs:
+      digest: ${{ steps.pack.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -46,7 +52,8 @@ jobs:
           path: ${{ runner.temp }}/approved
           digest-mismatch: error
       - run: bash scripts/release/consumer-tools.sh
-      - run: |
+      - id: pack
+        run: |
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec playwright install --with-deps --only-shell chromium
           pnpm run build
