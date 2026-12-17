@@ -80,7 +80,25 @@ The owner gate compares GitHub's event sender, run actor and triggering actor ag
 
 Keep both credential-free environments restricted to exactly the main branch with no tags or required reviewers. Use `npm-release` for publication and `release-recovery` for verification only. Missing policies, ambiguous pagination and unexpected rules stop processing. Never override existing reviews. The owner reported no environments and unprotected main at design time. Require verified effective main, workflow and release ref protections, including protection from alternate branches minting usable npm tokens. The REST environment response cannot establish disabled admin bypass. Require enforceable provider restrictions or remain blocked. Never create environments or change protections as part of a release.
 
-**Two stops remain.** The policy job always blocks both modes, even with valid snapshots. Submission also refuses to emit a channel. Before any OIDC-capable job starts, an independent service must authenticate the owner dispatch, check current protected main, exact PR base/head/tree and integration, workflow commit, successful CI run IDs, rehearsal receipt and actual archive bytes. Atomically reserve both the unique dispatch attempt and package/version across all runners and new dispatches. Bind operation, repository, owner, workflow, source, version, channel and digest to the same immutable receipt. Require independent authoritative readback and exclusive one-shot consumption by the bound job before submission. Recheck the exact bytes, main and registry immediately before submitting. A lost acknowledgement, existing reservation, divergent read or unknown submission consumes the opportunity pending reconciliation. Never retry a write on ambiguity. Resume must match the original receipt and published bytes and can never acquire submission rights. GitHub concurrency alone cannot enforce this.
+**Two stops remain.** Both live modes fail policy and submission cannot emit a channel. The following design needs provider denial tests and separately reviewed wiring before activation. No release job currently calls the [reservation helper](scripts/release/reservation.mjs).
+
+### One version, one attempt marker
+
+For this single package, one first-attempt owner dispatch binds one immutable version. Different runs for that version contend on the same `refs/tags/release-attempt/v<VERSION>`. This is separate from the final `refs/tags/v<VERSION>`. No mutable ledger tip, second run index, dedicated app or new service is needed under the trust assumptions below. Listing previous runs cannot exclude a simultaneous contender.
+
+1. After successful policy and candidate checks, a single non-matrix claim job must recheck owner dispatch, protected main, exact accepted PR and integration tree, successful PR and push CI, rehearsal and actual archive bytes. Give this job contents write and necessary reads, no OIDC. GitHub contents write is repository-wide. Run only pinned trusted control code, never package scripts or artifact executables.
+2. [Create an annotated object](https://docs.github.com/en/rest/git/tags#create-a-tag-object) containing the exact receipt and targeting the accepted commit. This grants nothing. [Create the reference](https://docs.github.com/en/rest/git/refs#create-a-reference) once. Require this invocation's HTTP 201, exact ref, type and object SHA, then fresh GETs of the exact ref and object matching every receipt field and target. Only then emit the object SHA through a job output. Never update or delete the marker.
+3. Only one dependent publish job with read permissions and OIDC may proceed. Require direct `needs.claim.result == 'success'`, attempt 1 and the output from that dependency. Recheck owner, original inputs, current main, source, CI, archive and registry. Independently read back the same receipt immediately before the single npm submission. A tag, artifact, dispatch input or caller-supplied success flag cannot substitute for GitHub's same-run dependency. Never rerun jobs. Resume only verifies the original published bytes and matching evidence.
+
+A writer limited to creating attempt tags can preempt a version, including by copying the exact object. This denies service because the genuine job must itself win creation. After creation, protection must prevent even the creator from changing or deleting the ref. Removal would permit a second winner. The argument excludes actors able to change policy, protected workflow code, job outputs or npm trust. If those boundaries cannot be enforced, stay blocked.
+
+On timeout, conflict, malformed response, lost output, stale readback or cancellation, stop. Reconcile the run, ref, tag object and npm independently, never adopt an existing marker. A lost request before creation may leave no record and cannot have authorized submission. An absent ref alone proves nothing. Once created, the version is spent even if npm was never contacted. After any uncertain submission, never submit that version again. Resolve registry state before considering another authorized version.
+
+### One-time protection evidence
+
+- Verify protected main and workflows, ordinary PR and CI requirements, the main-only environments above and separate final release tag protection. No second release reviewer. As of 47c2c7b main was unprotected, rulesets and environments were empty and default workflow permission access was unavailable. Check effective job permissions independently.
+- Require an active [tag ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) targeting `refs/tags/release-attempt/*`, no exclusions or bypass actors, restricting updates and deletions. Permit creation. Inspect `GET /repos/Takazudo/zudo-image-compressor/rulesets` and each ruleset by ID with authorized access. Missing bypass information is unresolved. Trust administrators to retain the rules. A personal repository cannot prevent its owner from disabling them.
+- Before activation, use an authorized isolated trial under equivalent rules. Require one 201 across competing creates including identical objects, rejection of preexisting refs, denied updates and deletes even by the creator, exact annotation round-trip and no downstream access after failure, cancellation, rerun or lost acknowledgement. GitHub documents creation and conflict responses. Local HTTP simulations do not establish provider race behavior or real permissions.
 
 ### Historical offline experiments
 
@@ -97,33 +115,6 @@ Each transaction validates the application and format IDs, schema generation, ex
 Only a new commit followed by an exact read through a separate connection returns success. On interruption, reconcile both identifiers against the original ledger identity. A matching record means consumed. A partial or different match is a conflict. A missing database, failed read or unknown result stops processing. Even an absence report cannot authorize deployment. Do not release reservations, retry an uncertain operation or infer publication from a reservation. Independently reconcile npm and GitHub before any recovery.
 
 The tests race six processes, restart readers, interrupt writers around commit and simulate lost readback. They cover process failure on one machine. They do not establish resistance to filesystem tampering, rollback, power loss or concurrent runners with separate disks. No remote writer is configured. Both live modes remain blocked.
-
-### GitHub reservation adapter and activation evidence
-
-[The adapter](scripts/release/reservation.mjs) targets GitHub GraphQL [createCommitOnBranch](https://docs.github.com/en/graphql/reference/mutations#createcommitonbranch). It has no workflow entry point. The read queries were exercised on main. The mutation has only been tested against a disposable Git implementation of the expected-tip check. No remote reservation has been made.
-
-Each commit on a dedicated orphan branch holds one canonical receipt as the entire tree. Both uniqueness keys, dispatch run and package/version, are in that same receipt. The audit scans every immutable ancestor to a separately pinned empty root. It rejects merges, malformed trees, duplicate keys and conflicting receipts. The mutation pins the Ref node ID and [expectedHeadOid](https://docs.github.com/en/graphql/reference/input-objects#createcommitonbranchinput). Only the acknowledged child of the observed tip followed by matching fresh readback can return a new reservation. A stale writer stops. Each scan costs one query per commit. Rate limits or incomplete reads stop the release.
-
-Reservation burns the opportunity before submission. Preserve the exact original request and receipt outside runner storage. A returned commit ID identifies evidence and cannot by itself authorize a job. On any interruption use only `inspect` and independent registry and workflow reconciliation. Consumed includes a crash before npm submission. Unobserved may mean a stale read. Neither state permits resubmission. Never rewind, delete, retry, or infer success from the ledger. Use verification-only recovery for proven published bytes.
-
-**Provider checks before activation**
-
-1. Recheck the following with authorized read access. At 47c2c7b main was unprotected, with no active branch rules, rulesets, environments or reservation ref. The integration reported ADMIN but could not read default workflow permissions (403). Never infer job access from viewer permissions.
-
-```sh
-r=repos/Takazudo/zudo-image-compressor
-gh api "$r/branches/main" --jq .protected
-gh api "$r/rules/branches/main"
-gh api "$r/rules/branches/release-reservations"
-gh api --paginate "$r/rulesets?includes_parents=true"
-gh api "$r/environments"
-gh api "$r/git/matching-refs/heads/release-reservations"
-gh api graphql -f query='query { __type(name:"CreateCommitOnBranchInput"){inputFields{name description}} }'
-```
-
-2. Before any trust, have the owner verify effective main, workflow, release-tag and environment restrictions from the deployment section. Require exactly one branch-policy rule and one main branch selection per environment. Review each [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) including bypass actors. Require separate retention rules with no bypass for deletion, non-fast-forward or nonlinear updates. Restrict creation and updates to a dedicated writer alone. Pin the reviewed empty root and Ref ID outside dispatch inputs. A repository administrator can change rules. If protection against an administrator changing policy is required, this personal repository alone cannot provide it.
-3. Prefer an existing isolated GitHub App with short-lived credentials, restricted to the intended repository and denied writes to protected source and release refs. Verify independent read access. Repository contents write permission alone is too broad and cannot identify a particular workflow. A shared Actions identity, local disk and concurrency group cannot enforce writer isolation. Without a qualified writer or equivalent independently protected transactional store, keep both stops. Do not enroll credentials during a release.
-4. In an authorized isolated provider trial prove simultaneous same-tip writes yield exactly one success, stale writes fail, other actors cannot append, nobody can rewrite or delete, and lost acknowledgement or stale reads cannot grant a second submission. Verify the provider independently authenticates the job and constructs the exact receipt from trusted GitHub and byte evidence. Prove only that first bound job can consume the result once, including across reruns. Review that wiring separately before enabling any OIDC job. A Git commit alone cannot enforce job identity or prevent a different workflow using npm trust.
 
 ## Owner setup for the first publication
 
