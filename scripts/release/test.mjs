@@ -325,12 +325,32 @@ test("no automatic trigger, local submission or resume publication", () => {
   assert.match(yaml, /if: inputs.mode == 'publish' && .*refs\/heads\/main/);
   assert.match(
     yaml,
-    /publish:\n    needs: \[candidate, policy\]\n    environment: npm-release/,
+    /publish:\n    needs: \[candidate, policy, claim\]\n    environment: npm-release/,
   );
   assert.match(
     yaml,
     /recover:\n    needs: policy[\s\S]*?environment: release-recovery/,
   );
+  const claimJob = yaml.split("\n  claim:\n")[1].split("\n  publish:")[0];
+  assert.match(claimJob, /needs: \[candidate, policy\]/);
+  assert.match(claimJob, /contents: write/);
+  assert.doesNotMatch(claimJob, /id-token|strategy:|npm publish/);
+  assert.match(yaml, /CLAIM_JOB: \$\{\{ toJSON\(needs.claim\) \}\}/);
+  assert.match(yaml, /needs.claim.result == 'success'/);
+  assert.match(yaml, /finish:[\s\S]*?if: .*inputs.mode == 'publish'/);
+  for (const path of [
+    ".github/workflows/rehearse-release-boundary.yml",
+    "scripts/release/provider-trial.yml",
+  ]) {
+    const rehearsal = readFileSync(path, "utf8");
+    assert.doesNotMatch(
+      rehearsal,
+      /id-token:|npm publish|secrets\.|uses: actions\/checkout/,
+    );
+    if (path.startsWith("scripts"))
+      assert.match(rehearsal, /github.repository_id != '1500327437'/);
+    else assert.doesNotMatch(rehearsal, /: write|github.token/);
+  }
   assert.match(yaml, /run: node scripts\/release\/gate.mjs policy/);
   const gate = readFileSync("scripts/release/gate.mjs", "utf8");
   assert.match(
@@ -407,12 +427,49 @@ test("real Git fixture binds admission and recovers only original registry bytes
     head_sha: sha,
     status: "completed",
     conclusion: "success",
-    id: 1,
+    id: event === "push" ? 2 : 1,
     path: ".github/workflows/ci.yml",
     head_repository: { full_name: repo },
     pull_requests: [pull],
   });
+  const jobPath = "/actions/runs/43/attempts/1/jobs?per_page=100";
+  const oid = "a".repeat(40);
+  const tag = "release-attempt/v" + v;
+  const message =
+    JSON.stringify({
+      operation: "publish",
+      attempt: 1,
+      run: 43,
+      owner: 128233,
+      repository: repo,
+      workflow,
+      control: sha,
+      source: sha,
+      pr: 3,
+      base,
+      head: sha,
+      prCI: 1,
+      mainCI: 2,
+      rehearsal: 42,
+      package: name,
+      version: v,
+      channel: "latest",
+      digest: hash(bytes),
+    }) + "\n";
   const routes = {
+    [jobPath]: {
+      total_count: 1,
+      jobs: [
+        {
+          name: "Reserve release attempt",
+          run_id: 43,
+          run_attempt: 1,
+          head_sha: sha,
+          status: "completed",
+          conclusion: "success",
+        },
+      ],
+    },
     ["/pulls/3"]: pull,
     ["/commits/" + sha]: { sha, commit: { tree: { sha: tree } } },
     ["/git/matching-refs/tags/v" + v]: [],
@@ -455,6 +512,8 @@ console.log(JSON.stringify(routes[url]))
   write(
     "registry.mjs",
     `globalThis.fetch=async url=>{
+ if(url==='https://api.github.com/repos/${repo}/git/ref/tags/${tag}')return Response.json({ref:'refs/tags/${tag}',object:{type:'tag',sha:'${oid}'}})
+ if(url==='https://api.github.com/repos/${repo}/git/tags/${oid}')return Response.json({sha:'${oid}',tag:'${tag}',message:${JSON.stringify(message)},object:{type:'commit',sha:'${sha}'}})
  if(url==='${registry}/@takazudo%2fzudo-image-compressor')return Response.json(process.env.MODE==='resume'?${JSON.stringify(pack)}:${JSON.stringify(staged)})
  if(url==='${dist.tarball}')return new Response(process.env.BAD?'substitute':${JSON.stringify(bytes.toString())})
  if(url==='${dist.attestations.url}')return Response.json(${JSON.stringify(bundle(sha))})
@@ -528,16 +587,45 @@ console.log(JSON.stringify(routes[url]))
   call("dry-run");
   call("publish");
   write("candidate.tgz", bytes);
-  const submit = () =>
+  const submit = (patch = {}, mutate = () => {}) =>
     call(
       "publish",
-      {},
+      {
+        GITHUB_JOB: "publish",
+        GH_TOKEN: "fixture",
+        CLAIM_JOB: JSON.stringify({
+          result: "success",
+          outputs: { claim: oid },
+        }),
+        ...patch,
+      },
       (data) => {
         data["/actions/runs/43"].head_sha = sha;
+        mutate(data[jobPath]);
       },
       "submit",
     );
   assert.throws(submit, /Submission blocked pending atomic provider claim/);
+  const rejectsBeforeHold = (fn) =>
+    assert.throws(fn, (e) => e.stderr.toString().includes("AssertionError"));
+  for (const patch of [
+    { run_id: 44 },
+    { run_attempt: 2 },
+    { head_sha: later },
+    { conclusion: "failure" },
+    { status: "queued" },
+    { name: "other" },
+  ])
+    rejectsBeforeHold(() =>
+      submit({}, (page) => Object.assign(page.jobs[0], patch)),
+    );
+  rejectsBeforeHold(() => submit({}, (page) => page.total_count++));
+  rejectsBeforeHold(() => submit({ GITHUB_JOB: "claim" }));
+  for (const info of [
+    { result: "failure", outputs: { claim: oid } },
+    { result: "success", outputs: { claim: "b".repeat(40) } },
+  ])
+    rejectsBeforeHold(() => submit({ CLAIM_JOB: JSON.stringify(info) }));
   write("candidate.tgz", "substitute");
   assert.throws(submit, (error) =>
     error.stderr.toString().includes("AssertionError"),
@@ -605,6 +693,7 @@ console.log(JSON.stringify(routes[url]))
   assert.throws(() => call("resume", { GITHUB_WORKFLOW_SHA: sha }));
   call("resume");
   assert(readFileSync(output).equals(bytes));
+  rejectsBeforeHold(() => call("resume", {}, undefined, "finish"));
 });
 
 test("supplemental registry fields match when returned, installed metadata is strict", () => {

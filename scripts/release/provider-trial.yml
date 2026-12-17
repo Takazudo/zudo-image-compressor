@@ -1,0 +1,54 @@
+# Inert template. Install only in an authorized disposable repository.
+name: Attempt tag enforcement trial
+on: workflow_dispatch
+permissions: {}
+jobs:
+  trial:
+    if: github.repository_id == 'PIN_DISPOSABLE_ID' && github.repository_id != '1500327437' && github.repository_owner_id == '128233' && github.actor_id == '128233' && github.run_attempt == '1' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          const {GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_SHA: sha, GH_TOKEN} = process.env
+          assert.notEqual(repo.toLowerCase(), 'takazudo/zudo-image-compressor')
+          const tag = 'release-attempt/trial-' + run
+          const api = (path, method='GET', body) =>
+            fetch('https://api.github.com/repos/'+repo+'/git/'+path, {
+              method, redirect:'error', headers:{Authorization:'Bearer '+GH_TOKEN,'Content-Type':'application/json'},
+              body:JSON.stringify(body)
+            })
+          const message = 'sacrificial trial '+run+'\n'
+          const object = await api('tags','POST',{tag,message,type:'commit',object:sha})
+          assert.equal(object.status,201)
+          const oid = (await object.json()).sha
+          assert.match(oid,/^[a-f0-9]{40}$/)
+          const create = () => api('refs','POST',{ref:'refs/tags/'+tag,sha:oid})
+          const pair = await Promise.all([create(),create()])
+          assert.equal(pair.filter(r=>r.status===201).length,1)
+          assert(pair.every(r=>[201,409,422].includes(r.status)))
+          assert([409,422].includes((await create()).status))
+          const check = async () => {
+            const ref = await (await api('ref/tags/'+tag)).json()
+            assert.equal(ref.ref,'refs/tags/'+tag)
+            assert.equal(ref.object.sha,oid)
+            assert.equal(ref.object.type,'tag')
+            const value = await (await api('tags/'+oid)).json()
+            assert.equal(value.message,message)
+            assert.equal(value.object.sha,sha)
+          }
+          await check()
+          for (const method of ['PATCH','DELETE']) {
+            const r = await api('refs/tags/'+tag,method,method==='PATCH'?{sha,force:true}:undefined)
+            assert([403,409,422].includes(r.status))
+            assert.match(await r.text(),/GH013|repository rule violations/i)
+            await check()
+            console.log(method, r.status, tag, oid)
+          }
+          JS
