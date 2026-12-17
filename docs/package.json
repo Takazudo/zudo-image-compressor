@@ -15,6 +15,7 @@
     "check:images": "zudo-doc check images",
     "check:html": "html-validate \"dist/**/*.html\"",
     "validate": "npm run build && npm run check && node scripts/parity.js && npm run check:links && npm run check:images && npm run check:html",
+    "check:prebuilt": "zfb-adapter-cloudflare package --mode production && cf deploy --prebuilt --mode production --dry-run",
     "check:browser": "node scripts/browser.js"
   },
   "dependencies": {

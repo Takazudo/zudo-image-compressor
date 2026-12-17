@@ -41,6 +41,22 @@ try {
       await link.click();
       await page.waitForURL(destination);
       await page.locator(`html[lang="${lang}"] main h1`).waitFor();
+      if (slug === "installation") {
+        // Playwright intercepts /favicon.ico itself. Decode the exact files
+        // from the built tree and check the page references independently.
+        for (const [path, type, size] of [
+          ["favicon.ico", "x-icon", 32], ["favicon-16x16.png", "png", 16], ["favicon-32x32.png", "png", 32],
+        ]) {
+          assert.equal(await page.locator(`link[rel="icon"][href="/${path}"]`).count(), 1);
+          const dimensions = await page.evaluate(async src => {
+            const image = new Image();
+            image.src = src;
+            await image.decode();
+            return [image.naturalWidth, image.naturalHeight];
+          }, `data:image/${type};base64,${readFileSync("dist/" + path, "base64")}`);
+          assert.deepEqual(dimensions, [size, size]);
+        }
+      }
       if (slug === "example") {
         const demo = page.locator("#compressor-demo");
         const sample = demo.getByRole("button", { name: lang === "ja" ? "サンプルを圧縮" : "Compress sample" });

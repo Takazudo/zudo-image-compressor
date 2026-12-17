@@ -28,3 +28,17 @@ jobs:
       - run: npm run validate
       - name: Check locale destinations and local image compression
         run: CHROME_BIN="$(command -v google-chrome)" npm run check:browser
+      - name: Package, dry-run and verify production output
+        run: |
+          npm run check:prebuilt
+          node scripts/prebuilt.js > "$RUNNER_TEMP/SHA256SUMS"
+          bash scripts/handoff.sh
+      - name: Retain prebuilt input without deploying
+        if: github.event_name == 'push' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main' && github.ref_protected
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/docs-handoff/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
