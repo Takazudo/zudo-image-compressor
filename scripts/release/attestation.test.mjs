@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { verifyAttestation } from "./attestation.mjs";
+import { initializeOfflineLedger, reserveOffline } from "./replay.mjs";
 import { hash, name, repo, workflow } from "./policy.mjs";
 
 // Independent serialization of the fixed test schema.
@@ -98,12 +99,8 @@ test("offline publish and historical recovery bind a single local attempt and no
   for (const operation of ["publish", "resume"]) {
     const dir = mkdtempSync(join(tmpdir(), "offline-attestation-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
-    // Test only. These two exclusive creates are neither atomic together nor durable.
-    const claim = ({ attemptId, nonce }) => {
-      for (const key of [attemptId, nonce])
-        writeFileSync(join(dir, key), "", { flag: "wx", mode: 0o600 });
-      return true;
-    };
+    const ledger = initializeOfflineLedger(join(dir, "offline.db"));
+    const claim = (input) => reserveOffline(ledger, input);
     const { body, expected, signed } = fixture(operation);
     const verify = () => verifyAttestation({ ...signed(), claim });
     const nonce = expected.nonce;
@@ -111,12 +108,12 @@ test("offline publish and historical recovery bind a single local attempt and no
       offline: true,
       statementSha256: hash(encode(body)),
     });
-    assert.throws(verify, { code: "EEXIST" });
+    assert.throws(verify, /already reserved/);
     expected.nonce = body.nonce = randomBytes(32).toString("hex");
-    assert.throws(verify, { code: "EEXIST" });
+    assert.throws(verify, /already reserved/);
     expected.runId = body.runId = 102;
     expected.nonce = body.nonce = nonce;
-    assert.throws(verify, { code: "EEXIST" });
+    assert.throws(verify, /already reserved/);
   }
 });
 test("recovery signs historical source separately from the current control commit", () => {

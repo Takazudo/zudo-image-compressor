@@ -8,6 +8,10 @@ const sha = /^[a-f0-9]{40}$/;
 const digest = /^[a-f0-9]{64}$/;
 const id = (n) => Number.isSafeInteger(n) && n > 0;
 
+export function offlineAttemptId(runId, attempt) {
+  return hash(canonical([domain, 1500327437, runId, attempt]));
+}
+
 function snapshot(env, expectedName) {
   assert(id(env.id) && id(env.ruleId) && env.name === expectedName);
   const ids = env.reviewerIds;
@@ -166,13 +170,20 @@ export function verifyAttestation({
     "Noncanonical or mismatched statement",
   );
   // Consume only after every check. The claim must be synchronous and exclusive.
-  const attemptId = hash(
-    canonical([domain, body.repositoryId, runId, attempt]),
-  );
+  const statementSha256 = hash(payload);
   assert.equal(
-    claim({ attemptId, nonce }),
+    claim({
+      attemptId: offlineAttemptId(runId, attempt),
+      nonce,
+      runId,
+      attempt,
+      operation,
+      reviewerId,
+      spkiSha256: fingerprint,
+      statementSha256,
+    }),
     true,
     "Replay or claim unavailable",
   );
-  return { offline: true, statementSha256: hash(payload) };
+  return { offline: true, statementSha256 };
 }
