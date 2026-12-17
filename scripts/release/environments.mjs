@@ -32,7 +32,8 @@ export function inspectPolicies(request = read) {
 
     // An exact branch restriction is required. Never override a reviewer rule.
     assert(Array.isArray(env.protection_rules));
-    assert(env.protection_rules.every((rule) => rule.type === "branch_policy"));
+    assert.equal(env.protection_rules.length, 1);
+    assert.equal(env.protection_rules[0].type, "branch_policy");
 
     const pages = request(
       path + "/deployment-branch-policies?per_page=100",

@@ -688,6 +688,8 @@ test("both environments require exact main only, complete pagination and a live 
       (x) => (x.denied = true),
       (x) => (x.env = null),
       (x) => delete x.env.protection_rules,
+      (x) => (x.env.protection_rules = []),
+      (x) => x.env.protection_rules.push({ type: "branch_policy" }),
       (x) => x.env.protection_rules.push({ type: "required_reviewers" }),
       (x) => x.env.protection_rules.push({ type: "unknown" }),
       (x) => (x.env.deployment_branch_policy.protected_branches = true),

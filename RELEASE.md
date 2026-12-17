@@ -84,7 +84,7 @@ Keep both credential-free environments restricted to exactly the main branch wit
 
 ### Historical offline experiments
 
-The former two-person [signature model](scripts/release/attestation.mjs) and its SQLite fixtures are isolated regression tests. They supply no current authority. No reviewer enrollment, observation or signatures are required. Run `node --test scripts/release/test.mjs scripts/release/attestation.test.mjs scripts/release/replay.test.mjs`.
+The former two-person [signature model](scripts/release/attestation.mjs) and its SQLite fixtures are isolated regression tests. They supply no current authority. No reviewer enrollment, observation or signatures are required. Run `node --test scripts/release/test.mjs scripts/release/*.test.mjs`.
 
 ### Offline replay test
 
@@ -96,15 +96,34 @@ Each transaction validates the application and format IDs, schema generation, ex
 
 Only a new commit followed by an exact read through a separate connection returns success. On interruption, reconcile both identifiers against the original ledger identity. A matching record means consumed. A partial or different match is a conflict. A missing database, failed read or unknown result stops processing. Even an absence report cannot authorize deployment. Do not release reservations, retry an uncertain operation or infer publication from a reservation. Independently reconcile npm and GitHub before any recovery.
 
-The tests race six processes, restart readers, interrupt writers around commit and simulate lost readback. They cover process failure on one machine. They do not establish resistance to filesystem tampering, rollback, power loss or concurrent runners with separate disks. No remote writer exists. Both live modes remain blocked.
+The tests race six processes, restart readers, interrupt writers around commit and simulate lost readback. They cover process failure on one machine. They do not establish resistance to filesystem tampering, rollback, power loss or concurrent runners with separate disks. No remote writer is configured. Both live modes remain blocked.
 
-### Future shared authority, subject to independent review
+### GitHub reservation adapter and activation evidence
 
-One option is a dedicated append-only Git history. A single commit would add both index entries pointing to the same immutable receipt, with the exact observed tip as its sole parent. Require an atomic old-tip comparison and [non-forced update](https://docs.github.com/en/rest/git/refs#update-a-reference). Two independent ref creations cannot substitute for that transaction. A stale writer must stop. Validate the full delta against the parent and reject changes to prior records. A fast-forward alone permits modifications to earlier files.
+[The adapter](scripts/release/reservation.mjs) targets GitHub GraphQL [createCommitOnBranch](https://docs.github.com/en/graphql/reference/mutations#createcommitonbranch). It has no workflow entry point. The read queries were exercised on main. The mutation has only been tested against a disposable Git implementation of the expected-tip check. No remote reservation has been made.
 
-Before implementation, prove [effective repository rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) restrict creation and updates to an isolated writer, reject deletion and force pushes, and prevent administrative bypass. Use separate non-bypassable rules for retention. Pin repository identity and history root. Require short-lived writer authentication scoped to that authority, independent read access and no registry or deployment capability. If the hosting model cannot enforce these properties, keep the hold and evaluate a transactional service instead.
+Each commit on a dedicated orphan branch holds one canonical receipt as the entire tree. Both uniqueness keys, dispatch run and package/version, are in that same receipt. The audit scans every immutable ancestor to a separately pinned empty root. It rejects merges, malformed trees, duplicate keys and conflicting receipts. The mutation pins the Ref node ID and [expectedHeadOid](https://docs.github.com/en/graphql/reference/input-objects#createcommitonbranchinput). Only the acknowledged child of the observed tip followed by matching fresh readback can return a new reservation. A stale writer stops. Each scan costs one query per commit. Rate limits or incomplete reads stop the release.
 
-Read back the authoritative tip, ancestry, commit and both receipt paths independently. Require a successful write acknowledgement and matching evidence. On a lost response, stale view, divergence or unavailable readback, stop and reconcile without a second write. No local cache or workflow artifact can serve as this authority.
+Reservation burns the opportunity before submission. Preserve the exact original request and receipt outside runner storage. A returned commit ID identifies evidence and cannot by itself authorize a job. On any interruption use only `inspect` and independent registry and workflow reconciliation. Consumed includes a crash before npm submission. Unobserved may mean a stale read. Neither state permits resubmission. Never rewind, delete, retry, or infer success from the ledger. Use verification-only recovery for proven published bytes.
+
+**Provider checks before activation**
+
+1. Recheck the following with authorized read access. At 47c2c7b main was unprotected, with no active branch rules, rulesets, environments or reservation ref. The integration reported ADMIN but could not read default workflow permissions (403). Never infer job access from viewer permissions.
+
+```sh
+r=repos/Takazudo/zudo-image-compressor
+gh api "$r/branches/main" --jq .protected
+gh api "$r/rules/branches/main"
+gh api "$r/rules/branches/release-reservations"
+gh api --paginate "$r/rulesets?includes_parents=true"
+gh api "$r/environments"
+gh api "$r/git/matching-refs/heads/release-reservations"
+gh api graphql -f query='query { __type(name:"CreateCommitOnBranchInput"){inputFields{name description}} }'
+```
+
+2. Before any trust, have the owner verify effective main, workflow, release-tag and environment restrictions from the deployment section. Require exactly one branch-policy rule and one main branch selection per environment. Review each [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) including bypass actors. Require separate retention rules with no bypass for deletion, non-fast-forward or nonlinear updates. Restrict creation and updates to a dedicated writer alone. Pin the reviewed empty root and Ref ID outside dispatch inputs. A repository administrator can change rules. If protection against an administrator changing policy is required, this personal repository alone cannot provide it.
+3. Prefer an existing isolated GitHub App with short-lived credentials, restricted to the intended repository and denied writes to protected source and release refs. Verify independent read access. Repository contents write permission alone is too broad and cannot identify a particular workflow. A shared Actions identity, local disk and concurrency group cannot enforce writer isolation. Without a qualified writer or equivalent independently protected transactional store, keep both stops. Do not enroll credentials during a release.
+4. In an authorized isolated provider trial prove simultaneous same-tip writes yield exactly one success, stale writes fail, other actors cannot append, nobody can rewrite or delete, and lost acknowledgement or stale reads cannot grant a second submission. Verify the provider independently authenticates the job and constructs the exact receipt from trusted GitHub and byte evidence. Prove only that first bound job can consume the result once, including across reruns. Review that wiring separately before enabling any OIDC job. A Git commit alone cannot enforce job identity or prevent a different workflow using npm trust.
 
 ## Owner setup for the first publication
 
