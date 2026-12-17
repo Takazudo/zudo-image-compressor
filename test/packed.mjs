@@ -107,6 +107,11 @@ async function suite(browser, url, lane) {
     await page.goto(url + "?policy=" + policy);
     await page.waitForFunction(() => typeof window.compress === "function");
     assert.equal(await page.evaluate(() => window.buildLane), lane);
+    if (lane === "vite-dev")
+      assert.equal(
+        await page.locator('script[src="/nested/app/@vite/client"]').count(),
+        1,
+      );
     if (full)
       assert.match(
         await page
@@ -314,6 +319,8 @@ try {
   const b = await chromium.launch({ executablePath: process.env.CHROMIUM });
   try {
     console.log("Vite dev");
+    // Vite build() sets NODE_ENV to production in this same process.
+    process.env.NODE_ENV = "development";
     dev = await viteServer({
       root,
       base,
@@ -323,6 +330,7 @@ try {
     await dev.listen();
     await suite(b, dev.resolvedUrls.local[0], "vite-dev");
     await dev.close();
+    process.env.NODE_ENV = "production";
     dev = null;
     console.log("webpack production");
     put("app.js", entry + ';window.buildLane="webpack"');
