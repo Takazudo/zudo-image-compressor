@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  repo,
+  url,
+  workflow,
+  name,
+  hash,
+  source,
+  available,
+  record,
+  published,
+  provenance,
+  get,
+  registry,
+  channel,
+} from "./policy.mjs";
+import { acceptedTree, ci, authority } from "./binding.mjs";
+import { smoke } from "./smoke.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
+const {
+  VERSION: v,
+  MODE: mode,
+  SOURCE: sha,
+  PR: pr,
+  REHEARSAL: dry,
+  APPROVED: digest,
+  GITHUB_SHA,
+  GITHUB_REPOSITORY,
+  GITHUB_REF,
+  GITHUB_EVENT_NAME,
+  GITHUB_RUN_ID: id,
+  GITHUB_RUN_ATTEMPT,
+  GITHUB_STEP_SUMMARY: summary,
+} = process.env;
+const tag = "v" + v;
+const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" }).trim();
+const api = (path, ...args) =>
+  JSON.parse(gh("api", "repos/" + repo + path, ...args));
+const report = (text) => appendFileSync(summary, text + "\n\n");
+const runLink = (run) => url + "/actions/runs/" + run;
+const [step, file] = process.argv.slice(2);
+assert.equal(GITHUB_EVENT_NAME, "workflow_dispatch");
+assert.equal(GITHUB_REPOSITORY, repo);
+assert.equal(GITHUB_REF, "refs/heads/main");
+assert.equal(
+  GITHUB_RUN_ATTEMPT,
+  "1",
+  "Dispatch a new run instead of rerunning jobs",
+);
+assert.equal(
+  process.env.GITHUB_WORKFLOW_REF,
+  repo + "/" + workflow + "@refs/heads/main",
+);
+assert.match(sha, /^[a-f0-9]{40}$/);
+const git = (...args) =>
+  execFileSync("git", args, { encoding: "utf8" }).trimEnd();
+assert.equal(git("rev-parse", "HEAD"), GITHUB_SHA);
+if (mode === "resume") git("merge-base", "--is-ancestor", sha, GITHUB_SHA);
+else assert.equal(GITHUB_SHA, sha);
+const load = (path) => git("show", sha + ":" + path);
+const approved = JSON.parse(load("package.json"));
+assert.match(pr, /^[1-9]\d*$/);
+assert(["dry-run", "publish", "resume"].includes(mode));
+const notes = source(v, load);
+const distTag = channel(v);
+const title = "Release dry-run " + v + " PR " + pr;
+if (mode !== "dry-run") {
+  assert.match(dry, /^[1-9]\d*$/);
+  assert.match(digest, /^[a-f0-9]{64}$/);
+}
+function main() {
+  assert.equal(api("/commits/main").sha, GITHUB_SHA, "Main advanced");
+}
+function tagState() {
+  const refs = api("/git/matching-refs/tags/" + tag);
+  const ref = refs.find((r) => r.ref === "refs/tags/" + tag);
+  if (ref) {
+    assert.equal(mode, "resume", "Already tagged");
+    assert.equal(ref.object.type, "commit");
+    assert.equal(ref.object.sha, sha);
+  }
+  return ref;
+}
+function checkSource() {
+  main();
+  const pull = acceptedTree(api, git, pr, sha, v);
+  for (const [event, revision] of [
+    ["pull_request", pull.head.sha],
+    ["push", sha],
+  ]) {
+    const [run] = api(
+      "/actions/workflows/ci.yml/runs?event=" +
+        event +
+        "&head_sha=" +
+        revision +
+        "&per_page=1",
+    ).workflow_runs;
+    ci(run, event, pull, sha);
+    report(event + " CI " + runLink(run.id));
+  }
+  tagState();
+  if (mode !== "dry-run") {
+    const run = api("/actions/runs/" + dry);
+    assert(
+      run.event === "workflow_dispatch" &&
+        run.path === workflow &&
+        run.head_sha === sha &&
+        run.head_branch === "main" &&
+        run.conclusion === "success" &&
+        run.run_attempt === 1 &&
+        run.display_title === title,
+      "Wrong rehearsal",
+    );
+    const jobs = api("/actions/runs/" + dry + "/jobs?per_page=100").jobs;
+    assert(
+      jobs.some(
+        (job) =>
+          job.name === "Rehearsed SHA256 " + digest &&
+          job.conclusion === "success" &&
+          job.head_sha === sha,
+      ),
+      "Missing digest receipt",
+    );
+    report("Approved rehearsal " + runLink(dry));
+  }
+}
+async function verify(bytes) {
+  const pack = await record();
+  const pkg = pack.versions[v];
+  if (
+    !pkg ||
+    !pkg.dist?.attestations?.provenance ||
+    pack["dist-tags"][distTag] !== v
+  ) {
+    const prior = { ...pack.versions };
+    delete prior[v];
+    if (pack["dist-tags"][distTag] !== v)
+      available({ ...pack, versions: prior, time: {} }, v);
+    throw Object.assign(Error("Waiting for registry propagation"), {
+      pending: true,
+    });
+  }
+  const dist = published(pack, v, bytes, approved);
+  assert((await get(dist.tarball.slice(registry.length), true)).equals(bytes));
+  provenance(
+    await get(dist.attestations.url.slice(registry.length)),
+    bytes,
+    sha,
+    v,
+  );
+  report("Verified " + dist.integrity + " " + dist.attestations.url);
+}
+async function before() {
+  const pack = await record(mode === "dry-run");
+  if (pack) available(pack, v);
+  else
+    report(
+      "Registry returned 404. Registration required before live dispatch.",
+    );
+}
+if (step === "admit") {
+  checkSource();
+  assert.notEqual(mode, "resume");
+  await before();
+} else if (step === "recover") {
+  assert.equal(mode, "resume");
+  authority(api, id, mode, GITHUB_SHA);
+  checkSource();
+  const original = await get(
+    "/" + name + "/-/zudo-image-compressor-" + v + ".tgz",
+    true,
+  );
+  assert.equal(hash(original), digest, "Registry bytes differ from rehearsal");
+  await verify(original);
+  writeFileSync(file, original, { flag: "wx" });
+  report("Recovered approved bytes from npm for " + sha + " at " + digest);
+} else {
+  const bytes = readFileSync(file);
+  const actual = hash(bytes);
+  report(
+    [
+      name + "@" + v,
+      distTag,
+      url + "/pull/" + pr,
+      url + "/commit/" + sha,
+      runLink(id),
+      "SHA-256 " + actual,
+    ].join("  \n"),
+  );
+  if (mode !== "dry-run") assert.equal(actual, digest);
+  switch (step) {
+    case "candidate":
+      if (mode !== "dry-run")
+        assert(
+          bytes.equals(readFileSync(process.argv[4])),
+          "Rebuild differs from rehearsal",
+        );
+      await smoke(approved, file);
+      appendFileSync(process.env.GITHUB_OUTPUT, "digest=" + actual + "\n");
+      break;
+    case "submit":
+      assert.equal(mode, "publish");
+      checkSource();
+      authority(api, id, mode, GITHUB_SHA);
+      await before();
+      main();
+      appendFileSync(process.env.GITHUB_OUTPUT, "channel=" + distTag + "\n");
+      break;
+    case "readback":
+      assert.notEqual(mode, "dry-run");
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await verify(bytes);
+          break;
+        } catch (error) {
+          if (
+            attempt >= 10 ||
+            !(error.pending || error.name === "TimeoutError")
+          )
+            throw error;
+          await sleep(12000);
+        }
+      }
+      await smoke(approved);
+      report("Public install, signatures, TypeScript and browser passed.");
+      break;
+    case "finish": {
+      assert.notEqual(mode, "dry-run");
+      await verify(bytes);
+      checkSource();
+      authority(api, id, mode, GITHUB_SHA);
+      if (!tagState())
+        api("/git/refs", "-f", "ref=refs/tags/" + tag, "-f", "sha=" + sha);
+      const ref = api("/git/ref/tags/" + tag);
+      assert.equal(ref.object.type, "commit");
+      assert.equal(ref.object.sha, sha);
+      const releaseURL = url + "/releases/tag/" + tag;
+      const body = notes + "\n\nSource " + sha + "\n\nSHA-256 " + actual;
+      const releases = JSON.parse(
+        gh(
+          "api",
+          "--paginate",
+          "--slurp",
+          "repos/" + repo + "/releases?per_page=100",
+        ),
+      )
+        .flat()
+        .filter((r) => r.tag_name === tag);
+      assert(releases.length <= 1);
+      if (!releases.length)
+        gh(
+          "release",
+          "create",
+          tag,
+          "--repo",
+          repo,
+          "--verify-tag",
+          "--title",
+          tag,
+          "--notes",
+          body,
+          ...(distTag === "next" ? ["--prerelease"] : []),
+        );
+      const release = api("/releases/tags/" + tag);
+      assert(
+        !release.draft &&
+          release.tag_name === tag &&
+          release.prerelease === (distTag === "next") &&
+          release.body.replaceAll("\r\n", "\n") === body &&
+          release.html_url === releaseURL,
+      );
+      report(releaseURL + " https://www.npmjs.com/package/" + name + "/v/" + v);
+      break;
+    }
+    default:
+      throw Error("Unknown gate");
+  }
+}
