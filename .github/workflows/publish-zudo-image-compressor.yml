@@ -1,0 +1,140 @@
+name: Release compressor
+run-name: Release ${{ inputs.mode }} ${{ inputs.version }} PR ${{ inputs.pr }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [dry-run, publish, resume]
+        default: dry-run
+        required: true
+      version: { description: Exact version, type: string, required: true }
+      pr: { description: Merged release PR number, type: string, required: true }
+      source: { description: Accepted main SHA, type: string, required: true }
+      rehearsal: { description: Successful dry-run ID, type: string }
+      digest: { description: Approved archive SHA-256, type: string }
+concurrency:
+  group: compressor-release
+  cancel-in-progress: false
+permissions: {}
+env:
+  VERSION: ${{ inputs.version }}
+  PR: ${{ inputs.pr }}
+  SOURCE: ${{ inputs.source }}
+  MODE: ${{ inputs.mode }}
+  REHEARSAL: ${{ inputs.rehearsal }}
+  APPROVED: ${{ inputs.digest }}
+jobs:
+  candidate:
+    uses: ./.github/workflows/release-candidate.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    with:
+      version: ${{ inputs.version }}
+      pr: ${{ inputs.pr }}
+      source: ${{ inputs.source }}
+      mode: ${{ inputs.mode }}
+      rehearsal: ${{ inputs.rehearsal }}
+      digest: ${{ inputs.digest }}
+  publish:
+    needs: candidate
+    if: inputs.mode == 'publish' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - run: bash scripts/release/setup.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release/archive.py "$RUNNER_TEMP/candidate/package.tgz"
+          node scripts/release/gate.mjs submit "$RUNNER_TEMP/candidate/package.tgz"
+      - name: Submit once using OIDC
+        working-directory: ${{ runner.temp }}/candidate
+        env:
+          CHANNEL: ${{ steps.check.outputs.channel }}
+        run: |
+          test -n "$ACTIONS_ID_TOKEN_REQUEST_URL"
+          test -z "${NODE_AUTH_TOKEN:-}${NPM_TOKEN:-}"
+          test ! -f .npmrc
+          for key in $(compgen -e); do
+            case "${key,,}" in npm_config_*|node_options|node_path) unset "$key" ;; esac
+          done
+          npm publish ./package.tgz --tag "$CHANNEL" --access public --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org --userconfig="$(mktemp)" --globalconfig="$(mktemp)"
+  verify:
+    needs: [candidate, publish]
+    if: >-
+      !cancelled() && needs.candidate.result == 'success' &&
+      ((inputs.mode == 'publish' && needs.publish.result == 'success') ||
+       (inputs.mode == 'resume' && needs.publish.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - run: bash scripts/release/setup.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - run: bash scripts/release/consumer-tools.sh
+      - run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec playwright install --with-deps --only-shell chromium
+          node scripts/release/gate.mjs readback "$RUNNER_TEMP/candidate/package.tgz"
+  finish:
+    needs: verify
+    if: "!cancelled() && needs.verify.result == 'success' && github.ref == 'refs/heads/main'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - run: bash scripts/release/setup.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - run: node scripts/release/gate.mjs finish "$RUNNER_TEMP/candidate/package.tgz"
+        env:
+          GH_TOKEN: ${{ github.token }}
