@@ -104,10 +104,46 @@ jobs:
           path: ${{ runner.temp }}/candidate/package.tgz
           if-no-files-found: error
           retention-days: 14
-  publish:
+  claim:
+    name: Reserve release attempt
+    outputs:
+      claim: ${{ steps.check.outputs.claim }}
     needs: [candidate, policy]
+    if: inputs.mode == 'publish' && github.run_attempt == '1' && github.actor_id == '128233' && needs.candidate.outputs.digest == inputs.digest && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(find "$RUNNER_TEMP/candidate" -mindepth 1 -printf '%P')" = package.tgz
+          test ! -L "$RUNNER_TEMP/candidate/package.tgz"
+          test "$(sha256sum "$RUNNER_TEMP/candidate/package.tgz" | cut -d' ' -f1)" = "$APPROVED"
+          python3 scripts/release/archive.py "$RUNNER_TEMP/candidate/package.tgz"
+          node scripts/release/gate.mjs claim "$RUNNER_TEMP/candidate/package.tgz"
+  publish:
+    needs: [candidate, policy, claim]
     environment: npm-release
-    if: inputs.mode == 'publish' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'
+    if: inputs.mode == 'publish' && github.run_attempt == '1' && github.actor_id == '128233' && needs.candidate.outputs.digest == inputs.digest && needs.claim.result == 'success' && needs.claim.outputs.claim != '' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -133,8 +169,12 @@ jobs:
           digest-mismatch: error
       - id: check
         env:
+          CLAIM_JOB: ${{ toJSON(needs.claim) }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          test "$(find "$RUNNER_TEMP/candidate" -mindepth 1 -printf '%P')" = package.tgz
+          test ! -L "$RUNNER_TEMP/candidate/package.tgz"
+          test "$(sha256sum "$RUNNER_TEMP/candidate/package.tgz" | cut -d' ' -f1)" = "$APPROVED"
           python3 scripts/release/archive.py "$RUNNER_TEMP/candidate/package.tgz"
           node scripts/release/gate.mjs submit "$RUNNER_TEMP/candidate/package.tgz"
       - name: Submit once using OIDC
@@ -182,7 +222,7 @@ jobs:
           node scripts/release/gate.mjs readback "$RUNNER_TEMP/candidate/package.tgz"
   finish:
     needs: verify
-    if: "!cancelled() && needs.verify.result == 'success' && github.ref == 'refs/heads/main'"
+    if: "!cancelled() && inputs.mode == 'publish' && needs.verify.result == 'success' && github.ref == 'refs/heads/main'"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -16,6 +16,7 @@ import {
   registry,
   channel,
 } from "./policy.mjs";
+import { reserve, verifyReservation } from "./reservation.mjs";
 import { requireDeploymentPolicy } from "./environments.mjs";
 import { acceptedTree, ci, authority } from "./binding.mjs";
 import { smoke } from "./smoke.mjs";
@@ -105,6 +106,7 @@ function tagState() {
 function checkSource() {
   main();
   const pull = acceptedTree(api, git, pr, sha, v);
+  const runs = {};
   for (const [event, revision] of [
     ["pull_request", pull.head.sha],
     ["push", sha],
@@ -117,6 +119,7 @@ function checkSource() {
         "&per_page=1",
     ).workflow_runs;
     ci(run, event, pull, sha);
+    runs[event] = run.id;
     report(event + " CI " + runLink(run.id));
   }
   tagState();
@@ -145,6 +148,26 @@ function checkSource() {
       "Missing digest receipt",
     );
     report("Approved rehearsal " + runLink(dry));
+    return {
+      operation: mode,
+      attempt: Number(GITHUB_RUN_ATTEMPT),
+      run: Number(id),
+      owner: 128233,
+      repository: repo,
+      workflow,
+      control: GITHUB_SHA,
+      source: sha,
+      pr: Number(pr),
+      base: pull.base.sha,
+      head: pull.head.sha,
+      prCI: runs.pull_request,
+      mainCI: runs.push,
+      rehearsal: Number(dry),
+      package: name,
+      version: v,
+      channel: distTag,
+      digest,
+    };
   }
 }
 async function verify(bytes) {
@@ -225,15 +248,45 @@ if (step === "policy") {
       await smoke(approved, file);
       appendFileSync(process.env.GITHUB_OUTPUT, "digest=" + actual + "\n");
       break;
-    case "submit":
+    case "claim":
+    case "submit": {
       assert.equal(mode, "publish");
-      checkSource();
+      assert.equal(
+        process.env.GITHUB_JOB,
+        step === "claim" ? "claim" : "publish",
+      );
       ownerRequest();
+      const facts = checkSource();
       await before();
+      main();
+      if (step === "claim") {
+        requireDeploymentPolicy();
+        const oid = await reserve(process.env.GH_TOKEN, facts, bytes);
+        appendFileSync(process.env.GITHUB_OUTPUT, "claim=" + oid + "\n");
+        break;
+      }
+      const needs = JSON.parse(process.env.CLAIM_JOB);
+      const page = api("/actions/runs/" + id + "/attempts/1/jobs?per_page=100");
+      assert.equal(page.total_count, page.jobs.length);
+      const claims = page.jobs.filter(
+        (job) => job.name === "Reserve release attempt",
+      );
+      assert.equal(claims.length, 1);
+      const [job] = claims;
+      assert(
+        job.run_id === facts.run &&
+          job.run_attempt === 1 &&
+          job.head_sha === sha &&
+          job.status === "completed" &&
+          job.conclusion === "success",
+        "Unverified claim job",
+      );
+      await verifyReservation(process.env.GH_TOKEN, facts, bytes, needs);
       main();
       throw Error(
         "Submission blocked pending atomic provider claim and authoritative readback",
       );
+    }
     case "readback":
       assert.notEqual(mode, "dry-run");
       for (let attempt = 1; ; attempt++) {
@@ -253,7 +306,7 @@ if (step === "policy") {
       report("Public install, signatures, TypeScript and browser passed.");
       break;
     case "finish": {
-      assert.notEqual(mode, "dry-run");
+      assert.equal(mode, "publish");
       await verify(bytes);
       checkSource();
       ownerRequest();

@@ -1,4 +1,4 @@
-// Dormant. Inputs must come from the owner, source, CI and rehearsal gates.
+// Staged behind an unconditional deployment hold. Inputs must come from the owner, source, CI and rehearsal gates.
 // One workflow dispatch has one immutable version and only attempt 1 is eligible.
 import assert from "node:assert/strict";
 import { channel, hash, name, repo, workflow } from "./policy.mjs";

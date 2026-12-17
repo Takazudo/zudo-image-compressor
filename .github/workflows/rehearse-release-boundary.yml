@@ -1,0 +1,34 @@
+name: Rehearse release handoff
+on: [pull_request]
+permissions: {}
+jobs:
+  claim:
+    runs-on: ubuntu-24.04
+    outputs:
+      claim: ${{ steps.receipt.outputs.claim }}
+    steps:
+      - id: receipt
+        run: |
+          test -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
+          echo "rehearsal $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $GITHUB_SHA" > receipt
+          echo "claim=$(sha256sum receipt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: receipt
+          retention-days: 1
+  check:
+    needs: claim
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          digest-mismatch: error
+      - env:
+          CLAIM_JOB: ${{ toJSON(needs.claim) }}
+        run: |
+          test -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
+          echo "rehearsal $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $GITHUB_SHA" | cmp - receipt
+          jq -e --arg sha "$(sha256sum receipt | cut -d' ' -f1)" \
+            '.result == "success" and .outputs.claim == $sha' <<< "$CLAIM_JOB"
