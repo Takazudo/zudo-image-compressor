@@ -1,9 +1,9 @@
-# zudo-image-compressor
+# @takazudo/zudo-image-compressor
 
 Compress one static PNG or JPEG locally in a browser worker. The ESM entry is safe to import during server rendering. Call it in a browser with a File or Blob.
 
 ```ts
-import { compressImage } from "zudo-image-compressor";
+import { compressImage } from "@takazudo/zudo-image-compressor";
 
 const controller = new AbortController();
 const result = await compressImage(file, { signal: controller.signal });
@@ -26,7 +26,7 @@ Failures reject with `CompressionError`. Inspect `code` for `UNSUPPORTED_FORMAT`
 
 The default lazy import loads a self-contained module worker with embedded WASM. Allow the application's JS chunks, `worker-src blob:` and WASM compilation under `script-src` (usually `'wasm-unsafe-eval'`). Use a modern browser with module workers, WebAssembly, DecompressionStream for PNG, and worker createImageBitmap and OffscreenCanvas for JPEG.
 
-For `worker-src 'self'`, copy the exported `zudo-image-compressor/worker.js` from the **same installed version** to a trusted static path at build time. Serve as JavaScript, allow WASM compilation on the worker response itself, and pass a same-origin HTTP(S) URL.
+For `worker-src 'self'`, copy the exported `@takazudo/zudo-image-compressor/worker.js` from the **same installed version** to a trusted static path at build time. Serve as JavaScript, allow WASM compilation on the worker response itself, and pass a same-origin HTTP(S) URL.
 
 ```ts
 const workerUrl = new URL("/assets/compressor-worker.js", location.origin);

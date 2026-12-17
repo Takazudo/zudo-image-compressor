@@ -17,7 +17,7 @@ import webpack from "webpack";
 import { chromium, firefox, webkit } from "playwright";
 
 const root = mkdtempSync(join(tmpdir(), "consumer-"));
-const pkg = JSON.parse(readFileSync("package.json"));
+const packageName = "@takazudo/zudo-image-compressor";
 const run = (cmd, args, cwd = root) =>
   execFileSync(cmd, args, { cwd, encoding: "utf8" });
 const put = (file, data) => writeFileSync(join(root, file), data);
@@ -26,7 +26,7 @@ const fixtures = (mode) =>
 const base = "/nested/app/";
 const entry =
   "import {compressImage} from " +
-  JSON.stringify(pkg.name) +
+  JSON.stringify(packageName) +
   "; window.compress=compressImage";
 const pageHTML = '<script type="module" src="./app.js"></script>';
 const out = join(root, "dist");
@@ -204,6 +204,15 @@ try {
     "dist/worker.js",
     "package.json",
   ]);
+  const pkg = JSON.parse(
+    run("tar", ["-xOzf", pack.filename, "package/package.json"]),
+  );
+  assert.equal(pkg.name, packageName);
+  assert.equal(pkg.version, JSON.parse(readFileSync("package.json")).version);
+  assert.deepEqual(pkg.repository, {
+    type: "git",
+    url: "git+https://github.com/Takazudo/zudo-image-compressor.git",
+  });
   assert.deepEqual(Object.keys(pkg.exports), [".", "./worker.js"]);
   put("package.json", JSON.stringify({ private: true, type: "module" }));
   run("npm", [
@@ -217,11 +226,11 @@ try {
   run("node", [
     "--input-type=module",
     "-e",
-    `import {compressImage} from '${pkg.name}'; if(typeof compressImage!=='function')throw Error()`,
+    `import {compressImage} from '${packageName}'; if(typeof compressImage!=='function')throw Error()`,
   ]);
   put(
     "usage.ts",
-    `import { compressImage, CompressionError, type CompressOptions, type CompressionResult } from "${pkg.name}";
+    `import { compressImage, CompressionError, type CompressOptions, type CompressionResult } from "${packageName}";
     const opts: CompressOptions = {signal: new AbortController().signal};
     const result: CompressionResult = await compressImage(new Blob(),opts);
     const mime: "image/webp" | "image/png" | "image/jpeg"=result.mimeType;
@@ -242,7 +251,7 @@ try {
   mkdirSync(join(root, "public"));
   const worker = run("node", [
     "-p",
-    `require.resolve('${pkg.name}/worker.js')`,
+    `require.resolve('${packageName}/worker.js')`,
   ]).trim();
   copyFileSync(worker, join(root, "public/worker.js"));
   fixtures("generate");
@@ -288,7 +297,7 @@ try {
       console.log("native ESM");
       for (const file of ["index.js", "source.js"])
         copyFileSync(join(worker, "..", file), join(out, file));
-      put("dist/app.js", entry.replace(pkg.name, "./index.js"));
+      put("dist/app.js", entry.replace(packageName, "./index.js"));
       await suite(b, url, false);
     } finally {
       await b.close();

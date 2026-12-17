@@ -1,10 +1,13 @@
 {
-  "name": "zudo-image-compressor",
+  "name": "@takazudo/zudo-image-compressor",
   "version": "0.0.0",
   "description": "Compress static PNG and JPEG images locally in a browser worker",
   "license": "MIT",
   "type": "module",
-  "repository": "github:Takazudo/zudo-image-compressor",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Takazudo/zudo-image-compressor.git"
+  },
   "packageManager": "pnpm@11.25.0",
   "exports": {
     ".": {
