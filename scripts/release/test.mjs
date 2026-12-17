@@ -1,0 +1,655 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  available,
+  identity,
+  repo,
+  choose,
+  provenance,
+  hash,
+  metadata,
+  parse,
+  name,
+  url,
+  workflow,
+  placeholder,
+  published,
+  registry,
+  channel,
+} from "./policy.mjs";
+import { authority, versionOnly } from "./binding.mjs";
+const v = "0.1.0";
+const pkg = {
+  name,
+  version: v,
+  type: "module",
+  repository: { type: "git", url: "git+" + url + ".git" },
+  license: "MIT",
+  exports: { ".": { types: "./index.d.ts", default: "./index.js" } },
+};
+const staged = {
+  name,
+  _id: name,
+  versions: {
+    [placeholder]: {
+      name,
+      version: placeholder,
+      _id: name + "@" + placeholder,
+    },
+  },
+  "dist-tags": { latest: placeholder },
+};
+test("stable defaults, next, promotion and explicit major", () => {
+  assert.equal(choose("0.0.0", "minor"), v);
+  assert.equal(choose(v, "patch"), "0.1.1");
+  assert.equal(choose(v, "major", "1.0.0"), "1.0.0");
+  assert.throws(() => choose(v, "1.0.0-next.1"));
+  assert.throws(() => choose(v, "major", "2.0.0"));
+  assert.equal(choose("0.1.0-next.9", "0.1.0-next.10"), "0.1.0-next.10");
+  assert.equal(choose("0.1.0-next.10", v), v);
+  assert.equal(channel(v), "latest");
+  assert.equal(channel("0.1.0-next.1"), "next");
+  for (const bad of [
+    "v0.1.0",
+    placeholder,
+    "01.0.0",
+    "1.0.0-next.0",
+    "1.0.0;echo",
+    "1.0.0+other",
+  ])
+    assert.throws(() => parse(bad));
+});
+test("ambiguous, previously published and backwards registry states stop", () => {
+  available(staged, v);
+  for (const bad of [
+    null,
+    {},
+    { ...staged, time: { [v]: "once" } },
+    { ...staged, versions: { [placeholder]: {}, [v]: {} } },
+    { ...staged, versions: { [placeholder]: {}, "1.0.0": {} } },
+    { ...staged, "dist-tags": { latest: "0.0.1" } },
+  ])
+    assert.throws(() => available(bad, v));
+});
+test("no alternate package, registry or repository", () => {
+  metadata(pkg, v);
+  for (const change of [
+    { name: "other" },
+    { version: "0.1.1" },
+    { repository: { url: "other" } },
+    { private: true },
+    { publishConfig: { registry: "https://example.org" } },
+    { scripts: { install: "true" } },
+  ])
+    assert.throws(() => metadata({ ...pkg, ...change }, v));
+});
+const bytes = Buffer.from("neutral rehearsal bytes");
+const type = "https://slsa.dev/provenance/v1";
+const dist = {
+  integrity: "sha512-" + hash(bytes, "sha512", "base64"),
+  tarball: registry + "/" + name + "/-/zudo-image-compressor-" + v + ".tgz",
+  attestations: {
+    url:
+      registry +
+      "/-/npm/v1/attestations/@takazudo%2fzudo-image-compressor@" +
+      v,
+    provenance: { predicateType: type },
+  },
+};
+const pack = {
+  name,
+  _id: name,
+  versions: { [v]: { ...pkg, _id: name + "@" + v, dist } },
+  "dist-tags": { latest: v },
+};
+function bundle(sha, override = {}) {
+  const proof = {
+    predicateType: type,
+    subject: [
+      {
+        name: "pkg:npm/%40takazudo/zudo-image-compressor@" + v,
+        digest: { sha512: hash(bytes, "sha512") },
+      },
+    ],
+    predicate: {
+      buildDefinition: {
+        externalParameters: {
+          workflow: { path: workflow, ref: "refs/heads/main", repository: url },
+        },
+        resolvedDependencies: [
+          {
+            uri: "git+" + url + "@refs/heads/main",
+            digest: { gitCommit: sha },
+          },
+        ],
+      },
+    },
+  };
+  Object.assign(proof.subject[0], override.subject);
+  Object.assign(
+    proof.predicate.buildDefinition.resolvedDependencies[0],
+    override.source,
+  );
+  Object.assign(
+    proof.predicate.buildDefinition.externalParameters.workflow,
+    override.workflow,
+  );
+  const payload = Buffer.from(JSON.stringify(proof)).toString("base64");
+  return {
+    attestations: [
+      { predicateType: type, bundle: { dsseEnvelope: { payload } } },
+    ],
+  };
+}
+test("release metadata only advances version", () => {
+  const base = { ...pkg, version: "0.0.0" };
+  versionOnly(base, pkg, v);
+  for (const patch of [
+    { scripts: { build: "changed" } },
+    { dependencies: { extra: "1" } },
+    { devDependencies: { extra: "1" } },
+    { exports: { ".": "./other.js" } },
+    { files: ["other"] },
+    { version: "0.2.0" },
+  ])
+    assert.throws(() => versionOnly(base, { ...pkg, ...patch }, v));
+});
+test("compare registry and installed package identities to approved source", () => {
+  published(pack, v, bytes, pkg);
+  identity({ ...pkg, dependencies: {} }, pkg);
+  for (const patch of [
+    { name: "other" },
+    { version: "0.2.0" },
+    { license: "ISC" },
+    { repository: { type: "git", url: "git+https://example.org/other.git" } },
+    { exports: { ".": "./other.js" } },
+    { exports: { ".": { default: "./index.js", types: "./index.d.ts" } } },
+    { dependencies: { unexpected: "1" } },
+    { optionalDependencies: { unexpected: "1" } },
+    { peerDependencies: { unexpected: "1" } },
+  ]) {
+    assert.throws(() => identity({ ...pkg, ...patch }, pkg));
+    assert.throws(() =>
+      published(
+        { ...pack, versions: { [v]: { ...pack.versions[v], ...patch } } },
+        v,
+        bytes,
+        pkg,
+      ),
+    );
+  }
+  for (const patch of [
+    { _id: "wrong" },
+    { versions: { [v]: { ...pack.versions[v], _id: "wrong" } } },
+    { "dist-tags": { latest: placeholder } },
+  ])
+    assert.throws(() => published({ ...pack, ...patch }, v, bytes, pkg));
+  assert.throws(() => published(pack, v, Buffer.from("changed"), pkg));
+});
+test("SLSA binds exact package URL, binary, workflow and Git URI independently of npm audit", () => {
+  provenance(bundle("sha"), bytes, "sha", v);
+  for (const change of [
+    { source: { uri: "git+https://example.org/other@refs/heads/main" } },
+    { workflow: { path: "other.yml" } },
+    { subject: { name: "pkg:npm/%40takazudo/wrong@" + v } },
+    { subject: { name: "pkg:npm/%40takazudo/zudo-image-compressor@0.1.1" } },
+  ])
+    assert.throws(() => provenance(bundle("sha", change), bytes, "sha", v));
+  assert.throws(() => provenance(bundle("sha"), bytes, "other", v));
+  assert.throws(() => provenance(bundle("sha"), Buffer.from("bad"), "sha", v));
+});
+test("synthetic npm archive matches exact inventory, rejects extras, traversal and links", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "c4-fixture-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const run = (cmd, ...args) =>
+    execFileSync(cmd, args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  const write = (file, value) => writeFileSync(join(cwd, file), value);
+  write("package.json", JSON.stringify(pkg));
+  write("index.js", "export const fixture = true");
+  const archive = run("npm", "pack", "--silent", "--ignore-scripts").trim();
+  const check = (file, ...args) =>
+    run("python3", resolve("scripts/release/archive.py"), file, ...args);
+  const paths = check(archive, "--list");
+  assert.deepEqual(JSON.parse(paths), [
+    "package/index.js",
+    "package/package.json",
+  ]);
+  run("mkdir", "-p", "scripts/release");
+  write("scripts/release/files.json", paths);
+  check(archive);
+  write("extra", "unexpected");
+  assert.throws(() =>
+    check(run("npm", "pack", "--silent", "--ignore-scripts").trim()),
+  );
+  for (const path of [
+    "package/../escape",
+    "/absolute",
+    "package/link",
+    "package/index.js",
+  ]) {
+    run(
+      "python3",
+      "-c",
+      `import tarfile, sys
+with tarfile.open('bad.tgz','w:gz') as tar:
+ tar.add('package.json','package/package.json')
+ tar.add('index.js','package/index.js')
+ m=tarfile.TarInfo(sys.argv[1])
+ if m.name.endswith('link'): m.type=tarfile.SYMTYPE
+ tar.addfile(m)`,
+      path,
+    );
+    assert.throws(() => check("bad.tgz", "--list"));
+  }
+});
+test("live authority rejects absent, self, bypass, wrong environment and workflow", () => {
+  const run = {
+    path: workflow,
+    head_sha: "main-sha",
+    head_branch: "main",
+    event: "workflow_dispatch",
+    run_attempt: 1,
+    actor: { id: 5 },
+    triggering_actor: { id: 6 },
+  };
+  const reject = (reviews, patch = {}) =>
+    assert.throws(() =>
+      authority(
+        (path) =>
+          path.endsWith("/approvals") ? reviews : { ...run, ...patch },
+        "12",
+        "publish",
+        "main-sha",
+      ),
+    );
+  const review = {
+    environments: [{ name: "npm-release" }],
+    state: "approved",
+    user: { id: 7, type: "User" },
+  };
+  reject([]);
+  reject([review], { path: "untrusted.yml" });
+  reject([review], { head_branch: "other" });
+  reject([review], { head_sha: "wrong" });
+  reject([{ ...review, state: "bypassed" }]);
+  reject([{ ...review, environments: [{ name: "release-recovery" }] }]);
+  for (const id of [5, 6]) reject([{ ...review, user: { id, type: "User" } }]);
+});
+test("no automatic trigger, local submission or resume publication", () => {
+  const yaml = readFileSync(workflow, "utf8");
+  assert.match(yaml, /on:\n  workflow_dispatch:/);
+  assert.match(yaml, /if: inputs.mode == 'publish' && .*refs\/heads\/main/);
+  assert.match(
+    yaml,
+    /publish:\n    needs: \[candidate, policy\]\n    environment: npm-release/,
+  );
+  assert.match(
+    yaml,
+    /recover:\n    needs: policy[\s\S]*?environment: release-recovery/,
+  );
+  assert.match(yaml, /requireDeploymentPolicy\(\)/);
+  assert.equal(yaml.match(/id-token: write/g)?.length, 1);
+  assert.equal(yaml.match(/npm publish /g)?.length, 1);
+  assert.match(yaml, /--provenance --ignore-scripts --fetch-retries=0/);
+  assert.doesNotMatch(
+    readFileSync(".github/workflows/release-candidate.yml", "utf8"),
+    /: write|npm publish/,
+  );
+});
+test("real Git fixture binds admission and recovers only original registry bytes after main moves and artifact expires", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "c4-history-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const write = (file, value, mode = 0o600) =>
+    writeFileSync(join(cwd, file), value, { mode });
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  const commit = () => {
+    git("add", ".");
+    git("commit", "-qm", "fixture");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  const meta = { ...pkg, packageManager: "pnpm@11.25.0" };
+  write("package.json", JSON.stringify({ ...meta, version: "0.0.0" }));
+  write("pnpm-lock.yaml", "lockfileVersion: 9");
+  const base = commit();
+  write("package.json", JSON.stringify(meta));
+  write("CHANGELOG.md", "# Changelog\n\n## 0.1.0\n\nInitial release");
+  const sha = commit(),
+    tree = git("rev-parse", "HEAD^{tree}");
+  write("package.json", JSON.stringify({ ...meta, version: "0.2.0" }));
+  const later = commit();
+  const branch = "release/v" + v;
+  const side = (ref, sha) => ({ ref, sha, repo: { id: 123, full_name: repo } });
+  const pull = {
+    number: 3,
+    merged: true,
+    head: side(branch, sha),
+    base: side("main", base),
+    merge_commit_sha: sha,
+  };
+  const run = {
+    event: "workflow_dispatch",
+    path: workflow,
+    head_branch: "main",
+    head_sha: sha,
+    conclusion: "success",
+    run_attempt: 1,
+    display_title: "Release dry-run " + v + " PR 3",
+  };
+  const ci = (event, head_branch) => ({
+    event,
+    head_branch,
+    head_sha: sha,
+    status: "completed",
+    conclusion: "success",
+    id: 1,
+    path: ".github/workflows/ci.yml",
+    head_repository: { full_name: repo },
+    pull_requests: [pull],
+  });
+  const routes = {
+    ["/pulls/3"]: pull,
+    ["/commits/" + sha]: { sha, commit: { tree: { sha: tree } } },
+    ["/git/matching-refs/tags/v" + v]: [],
+    ["/actions/runs/42"]: run,
+    ["/actions/runs/42/jobs?per_page=100"]: {
+      jobs: [
+        {
+          name: "Rehearsed SHA256 " + hash(bytes),
+          conclusion: "success",
+          head_sha: sha,
+        },
+      ],
+    },
+    ["/actions/runs/43"]: {
+      ...run,
+      head_sha: later,
+      actor: { id: 1 },
+      triggering_actor: { id: 1 },
+    },
+    ["/actions/runs/43/approvals"]: [
+      {
+        state: "approved",
+        environments: [{ name: "release-recovery" }],
+        user: { id: 2, type: "User" },
+      },
+    ],
+  };
+  const ciPath = (event) =>
+    "/actions/workflows/ci.yml/runs?event=" +
+    event +
+    "&head_sha=" +
+    sha +
+    "&per_page=1";
+  routes[ciPath("pull_request")] = {
+    workflow_runs: [ci("pull_request", branch)],
+  };
+  routes[ciPath("push")] = { workflow_runs: [ci("push", "main")] };
+  write(
+    "gh",
+    `#!/usr/bin/env node
+const routes=JSON.parse(process.getBuiltinModule('fs').readFileSync('routes'))
+const url=process.argv[3].slice('repos/${repo}'.length)
+if(process.argv.length!==4||!Object.hasOwn(routes,url))process.exit(1)
+console.log(JSON.stringify(routes[url]))
+`,
+    0o700,
+  );
+  write(
+    "registry.mjs",
+    `globalThis.fetch=async url=>{
+ if(url==='${registry}/@takazudo%2fzudo-image-compressor')return Response.json(process.env.MODE==='resume'?${JSON.stringify(pack)}:${JSON.stringify(staged)})
+ if(url==='${dist.tarball}')return new Response(process.env.BAD?'substitute':${JSON.stringify(bytes.toString())})
+ if(url==='${dist.attestations.url}')return Response.json(${JSON.stringify(bundle(sha))})
+ throw Error('unexpected request')
+ }`,
+  );
+  const output = join(cwd, "result.tgz");
+  const env = {
+    PATH: cwd + ":" + process.env.PATH,
+    GITHUB_REPOSITORY: repo,
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: repo + "/" + workflow + "@refs/heads/main",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_RUN_ID: "43",
+    GITHUB_STEP_SUMMARY: join(cwd, "summary"),
+    REHEARSAL: "42",
+    APPROVED: hash(bytes),
+    PR: "3",
+    VERSION: v,
+    SOURCE: sha,
+    NODE_OPTIONS: "--import=" + join(cwd, "registry.mjs"),
+  };
+  const call = (mode, patch = {}, change = () => {}) => {
+    const revision = mode === "resume" ? later : sha;
+    const data = structuredClone(routes);
+    data["/commits/main"] = { sha: revision };
+    change(data);
+    write("routes", JSON.stringify(data));
+    execFileSync(
+      process.execPath,
+      [
+        resolve("scripts/release/gate.mjs"),
+        mode === "resume" ? "recover" : "admit",
+        output,
+      ],
+      {
+        cwd,
+        env: { ...env, GITHUB_SHA: revision, MODE: mode, ...patch },
+        stdio: "pipe",
+      },
+    );
+  };
+  git("switch", "--detach", "-q", sha);
+  call("dry-run");
+  call("publish");
+  for (const mutate of [
+    (data) => (data["/commits/main"].sha = later),
+    (data) => (data["/commits/" + sha].commit.tree.sha = "wrong"),
+    (data) => (data["/pulls/3"].merge_commit_sha = "wrong"),
+    (data) =>
+      (data[ciPath("pull_request")].workflow_runs[0].pull_requests = [
+        { ...pull, number: 5 },
+      ]),
+    (data) =>
+      (data[ciPath("pull_request")].workflow_runs[0].pull_requests = [
+        { ...pull, base: side("main", "other") },
+      ]),
+    (data) =>
+      (data[ciPath("pull_request")].workflow_runs[0].head_sha = "wrong"),
+    (data) => (data[ciPath("push")].workflow_runs[0].head_sha = "wrong"),
+    (data) => (data[ciPath("push")].workflow_runs[0].conclusion = "failure"),
+    (data) => (data["/actions/runs/42"].display_title = "other"),
+    (data) =>
+      (data["/git/matching-refs/tags/v" + v] = [
+        { ref: "refs/tags/v" + v, object: { type: "commit", sha } },
+      ]),
+  ])
+    assert.throws(() => call("publish", {}, mutate));
+  for (const patch of [
+    { GITHUB_REF: "refs/heads/other" },
+    { GITHUB_WORKFLOW_REF: "other" },
+    { GITHUB_RUN_ATTEMPT: "2" },
+    { VERSION: "0.1.1" },
+    { SOURCE: later },
+    { REHEARSAL: "" },
+  ])
+    assert.throws(() => call("publish", patch));
+  write(
+    "missing.mjs",
+    'globalThis.fetch=async()=>Response.json({error:"Not found"},{status:404})',
+  );
+  const missing = { NODE_OPTIONS: "--import=" + join(cwd, "missing.mjs") };
+  call("dry-run", missing);
+  assert.throws(() => call("publish", missing));
+  write(
+    "missing.mjs",
+    "globalThis.fetch=async()=>Response.json({},{status:503})",
+  );
+  assert.throws(() => call("dry-run", missing));
+  git("switch", "-q", "main");
+  assert.throws(() => call("publish"));
+  for (const mutate of [
+    (data) => (data["/actions/runs/43/approvals"] = []),
+    (data) => (data["/actions/runs/43/approvals"][0].user.id = 1),
+    (data) =>
+      (data["/actions/runs/43/approvals"][0].environments[0].name =
+        "npm-release"),
+    (data) => (data["/actions/runs/42/jobs?per_page=100"].jobs = []),
+    (data) =>
+      (data["/git/matching-refs/tags/v" + v] = [
+        { ref: "refs/tags/v" + v, object: { type: "commit", sha: later } },
+      ]),
+  ])
+    assert.throws(() => call("resume", {}, mutate));
+  assert.throws(() => call("resume", { BAD: "1" }));
+  assert.throws(() => call("resume", { APPROVED: "b".repeat(64) }));
+  call("resume");
+  assert(readFileSync(output).equals(bytes));
+});
+
+test("supplemental registry fields match when returned, installed metadata is strict", () => {
+  const expected = {
+    ...pkg,
+    scripts: { build: "fixture" },
+    engines: { node: ">=22" },
+    typesVersions: {
+      ">=5": { "*": ["modern/*"] },
+      "*": { "*": ["fallback/*"] },
+    },
+  };
+  const check = (extra) =>
+    published(
+      { ...pack, versions: { [v]: { ...pack.versions[v], ...extra } } },
+      v,
+      bytes,
+      expected,
+    );
+  check({});
+  check(expected);
+  assert.throws(() => identity(pkg, expected));
+  identity(expected, expected);
+  for (const patch of [
+    { scripts: { build: "changed" } },
+    { scripts: null },
+    { engines: { node: ">=20" } },
+    {
+      typesVersions: {
+        "*": { "*": ["fallback/*"] },
+        ">=5": { "*": ["modern/*"] },
+      },
+    },
+    { typesVersions: { "*": { "*": ["other/*"] } } },
+  ]) {
+    assert.throws(() => check(patch));
+    assert.throws(() => identity({ ...expected, ...patch }, expected));
+  }
+  assert.throws(() => published(pack, v, Buffer.from("other bytes"), expected));
+});
+
+test("both environments require exact main only, complete pagination and independent review", async () => {
+  const { inspectPolicies, requireDeploymentPolicy } =
+    await import("./environments.mjs");
+  const scopes = ["npm-release", "release-recovery"];
+  const branch = { name: "main", type: "branch" };
+  const page = { total_count: 1, branch_policies: [branch] };
+  const responses = () =>
+    scopes.map((name, i) => ({
+      env: {
+        name,
+        id: i + 1,
+        deployment_branch_policy: {
+          custom_branch_policies: true,
+          protected_branches: false,
+        },
+        protection_rules: [
+          {
+            type: "required_reviewers",
+            prevent_self_review: true,
+            reviewers: [{ type: "User", reviewer: { id: 12, type: "User" } }],
+          },
+        ],
+      },
+      pages: [structuredClone(page)],
+    }));
+  function read(data) {
+    return (path, paginate = false) => {
+      const i = scopes.findIndex(
+        (name) =>
+          path ===
+          "repos/" +
+            repo +
+            "/environments/" +
+            name +
+            (paginate ? "/deployment-branch-policies?per_page=100" : ""),
+      );
+      assert(i >= 0);
+      const entry = data[i];
+      if (entry.denied) throw Error("403");
+      return paginate ? entry.pages : entry.env;
+    };
+  }
+  assert.deepEqual(inspectPolicies(read(responses())), [1, 2]);
+  for (const i of [0, 1]) {
+    for (const mutate of [
+      (x) => (x.denied = true),
+      (x) => (x.env = null),
+      (x) => delete x.env.protection_rules,
+      (x) => (x.env.protection_rules[0].prevent_self_review = false),
+      (x) => delete x.env.protection_rules[0].prevent_self_review,
+      (x) => (x.env.protection_rules[0].reviewers = []),
+      (x) => (x.env.protection_rules[0].reviewers = [{}]),
+      (x) => (x.env.deployment_branch_policy.protected_branches = true),
+      (x) => (x.env.deployment_branch_policy.custom_branch_policies = false),
+      (x) => (x.pages = undefined),
+      (x) => (x.pages = []),
+      (x) => (x.pages[0].branch_policies = []),
+      (x) => delete x.pages[0].total_count,
+      (x) => (x.pages[0].total_count = 2),
+      (x) => (x.pages[0].branch_policies[0].type = "tag"),
+      (x) => delete x.pages[0].branch_policies[0].type,
+      (x) => (x.pages[0].branch_policies[0].name = "main*"),
+      (x) => (x.pages[0].branch_policies[0].name = "release"),
+      (x) => x.pages[0].branch_policies.push({ type: "branch", name: "other" }),
+      (x) =>
+        x.pages.push({
+          total_count: 2,
+          branch_policies: [{ type: "tag", name: "main" }],
+        }),
+    ]) {
+      const data = responses();
+      mutate(data[i]);
+      assert.throws(() => inspectPolicies(read(data)), String(mutate));
+    }
+  }
+  // Undocumented fields are never considered authorization, even when false.
+  for (const value of [undefined, null, true, false]) {
+    const data = responses();
+    if (value !== undefined)
+      for (const row of data) row.env.can_admins_bypass = value;
+    assert.throws(
+      () => requireDeploymentPolicy(read(data)),
+      /administrator bypass/,
+    );
+  }
+});

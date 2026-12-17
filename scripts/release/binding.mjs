@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { metadata, repo, workflow, greater } from "./policy.mjs";
+
+export function versionOnly(before, after, v) {
+  metadata(before, before.version);
+  metadata(after, v);
+  assert(greater(v, before.version), "Version must advance from source");
+  // Preserve conditional export order along with every other field.
+  assert.equal(
+    JSON.stringify(after),
+    JSON.stringify({ ...before, version: v }),
+    "Only package.version may change",
+  );
+}
+
+export function acceptedTree(api, git, pr, sha, v) {
+  const pull = api("/pulls/" + pr);
+  assert(
+    pull.number === Number(pr) &&
+      pull.merged &&
+      pull.base.ref === "main" &&
+      pull.base.repo.full_name === repo &&
+      pull.head.repo.full_name === repo &&
+      pull.head.ref === "release/v" + v,
+  );
+  assert.equal(pull.merge_commit_sha, sha);
+  const base = git("rev-parse", sha + "^1");
+  assert.equal(
+    pull.base.sha,
+    base,
+    "Release must integrate from the tested base",
+  );
+  const head = api("/commits/" + pull.head.sha);
+  assert.equal(head.sha, pull.head.sha);
+  assert.equal(
+    head.commit.tree.sha,
+    git("rev-parse", sha + "^{tree}"),
+    "PR head differs from integration",
+  );
+  const changed = git("diff", "--no-renames", "--name-only", base, sha).split(
+    "\n",
+  );
+  assert(changed.includes("package.json") && changed.includes("CHANGELOG.md"));
+  for (const file of changed) {
+    assert(
+      ["package.json", "CHANGELOG.md", "scripts/release/files.json"].includes(
+        file,
+      ),
+    );
+    assert(git("ls-tree", sha, "--", file).startsWith("100644 blob "));
+  }
+  const at = (commit, path) => git("show", commit + ":" + path);
+  versionOnly(
+    JSON.parse(at(base, "package.json")),
+    JSON.parse(at(sha, "package.json")),
+    v,
+  );
+  const previous = git("ls-tree", base, "--", "CHANGELOG.md")
+    ? at(base, "CHANGELOG.md")
+    : "# Changelog";
+  const changelog = at(sha, "CHANGELOG.md");
+  const prefix = "# Changelog\n\n## " + v + "\n\n";
+  assert(changelog.startsWith(prefix));
+  const history = previous.slice("# Changelog".length).trim();
+  assert(previous.startsWith("# Changelog") && changelog.endsWith(history));
+  const notes = changelog
+    .slice(prefix.length, changelog.length - history.length)
+    .trim();
+  assert(notes && !/^## /m.test(notes), "Only prepend this release");
+  return pull;
+}
+
+export function ci(run, event, pull, sha) {
+  const push = event === "push";
+  assert(
+    run &&
+      run.event === event &&
+      run.path === ".github/workflows/ci.yml" &&
+      run.status === "completed" &&
+      run.conclusion === "success" &&
+      run.head_sha === (push ? sha : pull.head.sha) &&
+      run.head_branch === (push ? "main" : pull.head.ref) &&
+      run.head_repository.full_name === repo,
+    "Missing successful " + event + " CI",
+  );
+  if (!push) {
+    assert(
+      run.pull_requests.some(
+        (entry) =>
+          entry.number === pull.number &&
+          ["base", "head"].every(
+            (side) =>
+              entry[side].ref === pull[side].ref &&
+              entry[side].sha === pull[side].sha &&
+              entry[side].repo.id === pull[side].repo.id,
+          ),
+      ),
+      "CI must belong to this PR, base and head",
+    );
+  }
+}
+
+export function authority(api, id, mode, sha) {
+  assert(["publish", "resume"].includes(mode));
+  const expected = mode === "publish" ? "npm-release" : "release-recovery";
+  const path = "/actions/runs/" + id;
+  const run = api(path);
+  assert(
+    run.head_sha === sha &&
+      run.head_branch === "main" &&
+      run.event === "workflow_dispatch" &&
+      run.path === workflow &&
+      run.run_attempt === 1,
+  );
+  const actors = [run.actor.id, run.triggering_actor.id];
+  assert(actors.every(Number.isSafeInteger));
+  const approvals = api(path + "/approvals").filter((a) =>
+    a.environments.some((e) => e.name === expected),
+  );
+  assert(
+    approvals.length === 1 &&
+      approvals[0].state === "approved" &&
+      approvals[0].user.type === "User" &&
+      Number.isSafeInteger(approvals[0].user.id) &&
+      !actors.includes(approvals[0].user.id),
+    "Missing independent approval for " + expected,
+  );
+}
