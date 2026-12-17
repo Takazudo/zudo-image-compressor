@@ -1,0 +1,26 @@
+---
+title: "使用例"
+description: "ファイルを選ばずに透過画像を生成します。"
+sidebar_position: 3
+---
+
+## テスト用 PNG
+
+npm 公開版のブラウザーテストが完了するまでデモは無効です。インストール後にクライアント側で次のコードを実行すると、透明な背景に正方形を描きます。コンソールでバイト数が同じなら元の画像が返されています。
+
+<button type="button" disabled>サンプルを圧縮（公開待ち）</button>
+
+```ts
+import { compressImage } from "@takazudo/zudo-image-compressor";
+
+const tile = document.createElement("canvas");
+tile.width = tile.height = 256;
+const ctx = tile.getContext("2d")!;
+ctx.fillStyle = "#116457";
+ctx.fillRect(32, 32, 192, 192);
+const png = await new Promise<Blob>((resolve, reject) =>
+  tile.toBlob(blob => blob ? resolve(blob) : reject(Error("PNG")))
+);
+const result = await compressImage(png);
+console.log(result.originalSize, result.size, result.compressed);
+```

@@ -1,0 +1,30 @@
+---
+title: "Cancellation and errors"
+description: "Cancel stale work and distinguish failures."
+sidebar_position: 4
+---
+
+## Cancellation
+
+Call `controller.abort()` to cancel a queued or active job. The promise rejects with `signal.reason`. Use a fresh controller for the next selection.
+
+## CompressionError.code
+
+- Check the source for UNSUPPORTED_FORMAT, ANIMATED, INVALID_IMAGE or DECODE_FAILED.
+- Reduce dimensions for LIMIT_EXCEEDED or TIMEOUT.
+- Check deployment and memory for WORKER_FAILED, WASM_FAILED or ENCODE_FAILED. No retry runs automatically.
+
+```ts
+import { compressImage, CompressionError } from "@takazudo/zudo-image-compressor";
+
+export async function run(file: File, controller: AbortController) {
+  const { signal } = controller;
+  try {
+    return await compressImage(file, { signal });
+  } catch (error) {
+    if (signal.aborted && error === signal.reason) return;
+    if (error instanceof CompressionError) console.error(error.code);
+    throw error;
+  }
+}
+```

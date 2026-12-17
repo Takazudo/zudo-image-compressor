@@ -1,0 +1,2 @@
+# ZFB dispatches its adapter via pnpm exec. Only npm ci installs dependencies.
+verifyDepsBeforeRun: false

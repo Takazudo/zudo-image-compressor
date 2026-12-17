@@ -1,0 +1,15 @@
+---
+title: "PNG and JPEG"
+description: "Choose inputs that preserve the detail you need."
+sidebar_position: 2
+---
+
+## PNG → lossless WebP
+
+The decoder bounds decompression by the expected scanline size. Straight RGBA8 preserves even RGB under fully transparent pixels. Use grayscale, indexed or truecolor PNG, including alpha, tRNS and 8-bit Adam7. Noninterlaced grayscale and indexed images also support 1, 2 and 4 bits. APNG, ICC profiles, non-sRGB descriptions, unknown chunks and higher precision are rejected.
+
+## JPEG → lossy WebP
+
+The browser decodes oriented sRGB pixels before encoding at quality 82. Inspect fine text and edges. Use one baseline or progressive 8-bit image with one or three components. MPO, ambiguous EXIF, conflicting frames and trailing payloads are rejected. A browser can still fail to decode structurally valid input.
+
+Before browser decoding, the worker checks Huffman scans, restart intervals, padding and coefficient coverage. Incomplete scans, fractional sampling ratios and progressive files missing bands or final bit planes are rejected. JPEG has no general integrity checksum. A changed stream that still describes a valid image can pass these checks.

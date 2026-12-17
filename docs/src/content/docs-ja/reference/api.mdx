@@ -1,0 +1,27 @@
+---
+title: "API リファレンス"
+description: "寸法、MIME タイプ、バイト数を読み取ります。"
+sidebar_position: 1
+---
+
+## compressImage
+
+開発中の型定義です。空でない Blob または File を 1 件渡します。オプションに AbortSignal と信頼できる [ワーカー URL](/ja/docs/reference/workers/) を指定できます。
+
+## CompressionResult
+
+`width` と `height` は向き補正後の表示寸法です。`originalSize` と `size` をバイト単位で比較します。入力のラベルと異なる場合も `mimeType` に合わせて拡張子を選びます。
+
+- `compressed: true` なら、元のメタデータを含まない小さな WebP の Blob が返ります。
+- `compressed: false` なら、`blob` は入力と同一のオブジェクトです。サイズは変わらず、形式は image/png または image/jpeg です。位置情報などが残る場合があります。
+
+非対応の入力や処理失敗では [エラー](/ja/docs/reference/errors/) になります。
+
+```ts
+import type { CompressionResult } from "@takazudo/zudo-image-compressor";
+
+declare function compressImage(
+  input: Blob,
+  options?: { signal?: AbortSignal; workerUrl?: URL }
+): Promise<CompressionResult>;
+```

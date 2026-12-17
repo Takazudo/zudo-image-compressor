@@ -1,0 +1,19 @@
+---
+title: "インストールと Vite"
+description: "ESM クライアントとブラウザーの要件を確認します。"
+sidebar_position: 1
+---
+
+## インストール前に
+
+[開発中の PR #9](https://github.com/Takazudo/zudo-image-compressor/pull/9) に基づく説明です。npm での公開を確認してから VERSION を検証済みのバージョンに置き換えてください。
+
+```sh
+npm install --save-exact @takazudo/zudo-image-compressor@VERSION
+```
+
+## ブラウザーでの実行
+
+Vite ではパッケージのルートからインポートします。SSR でも読み込めますが、compressImage はブラウザー環境でのみ呼び出してください。例えばファイル選択後に実行できます。本番のベースパスでビルド結果を確認し、遅延読み込み用のチャンクも配信します。標準設定では CDN やエイリアスは不要です。
+
+モジュールワーカーと WebAssembly が必要です。PNG には DecompressionStream、JPEG にはワーカー内で使える createImageBitmap と OffscreenCanvas が必要です。[配信ポリシー](/ja/docs/reference/workers/) も確認してください。
