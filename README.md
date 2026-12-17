@@ -35,6 +35,21 @@ const result = await compressImage(file, { workerUrl });
 
 Only the root and `./worker.js` are public exports. Browser CSP errors can surface as opaque worker failures.
 
+### Bundled Tauri worker
+
+A packaged app served from `tauri://localhost` can explicitly select one local module worker. Copy the same installed `@takazudo/zudo-image-compressor/worker.js` unchanged to the build output at `/assets/compressor-worker.js`. Keep the path under application control. The scheme handler must return that JavaScript directly, without redirects, remote content or an HTML fallback.
+
+```ts
+const workerUrl = new URL("tauri://localhost/assets/compressor-worker.js");
+const result = await compressImage(file, { workerUrl });
+```
+
+The page URL must parse as `tauri://localhost` with no credentials or port. A page route is fine. The parsed page and worker origins, `location.origin` and `globalThis.origin` must each equal `tauri://localhost`. The serialized worker URL must match the example exactly, including the path and absence of a query or fragment. Opaque origins fail. An invalid URL rejects with `WORKER_FAILED`. An explicit URL never falls back to a Blob worker. Omitting the option keeps the default Blob behavior.
+
+Verify module worker loading under `worker-src 'self'` and WASM compilation under the effective worker policy. Check the worker response separately from the page CSP. Keep the original file if the runtime cannot meet these requirements.
+
+An isolated bundled macOS WKWebView reporting WebKit 605.1.15 passed PNG alpha, JPEG orientation, cancellation, subsequent compression and original retention checks. This observation establishes no minimum OS version. Release-mode macOS builds and packaged Linux WebKitGTK remain unverified. Test each target before enabling compression. HTTP(S) webviews continue to use the ordinary same-origin option above.
+
 ## Development
 
 On x86-64 Linux use Node 24, pnpm 11.25.0, Python 3.12 with pip, curl, tar and unzip.
