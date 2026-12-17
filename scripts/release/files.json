@@ -1,0 +1,10 @@
+[
+  "package/LICENSE",
+  "package/README.md",
+  "package/THIRD_PARTY_NOTICES",
+  "package/dist/index.d.ts",
+  "package/dist/index.js",
+  "package/dist/source.js",
+  "package/dist/worker.js",
+  "package/package.json"
+]
