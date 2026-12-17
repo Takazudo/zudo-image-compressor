@@ -7,8 +7,8 @@
     "node": ">=26.15.0"
   },
   "scripts": {
-    "dev": "zfb dev",
-    "build": "zfb build --strict-broken",
+    "dev": "node scripts/assets.js && zfb dev",
+    "build": "node scripts/assets.js && zfb build --strict-broken",
     "preview": "zfb preview",
     "check": "zfb check",
     "check:links": "node scripts/check-links.js --strict-broken --strict-anchors",
@@ -23,6 +23,7 @@
     "@takazudo/zfb-md-wasm": "9.1.0",
     "@takazudo/zfb-runtime": "9.1.0",
     "@takazudo/zudo-doc": "17.0.2",
+    "@takazudo/zudo-image-compressor": "0.1.0",
     "diff": "9.0.0",
     "katex": "0.19.1",
     "zod": "4.6.7"

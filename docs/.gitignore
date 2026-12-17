@@ -21,3 +21,4 @@ pnpm-debug.log*
 
 # Cloudflare Build Output and local state (zfb-adapter-cloudflare / cf)
 .cloudflare/
+/public/compressor/
