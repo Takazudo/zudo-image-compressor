@@ -1,5 +1,7 @@
+import { Entropy, Huffman } from "./entropy.ts";
 import { check, dimensions, limits, orientation, tag, view } from "./shared.ts";
 export function inspectJPEG(a: Uint8Array, headerOnly = false) {
+  const entropy = new Entropy();
   const v = view(a);
   check(v.getUint16(0) === 0xffd8);
   let w = 0,
@@ -19,6 +21,7 @@ export function inspectJPEG(a: Uint8Array, headerOnly = false) {
     const m = a[i++];
     if (m === 0xd9) {
       check(scans && scanned.size === ids.size && i === a.length);
+      entropy.finish();
       return dimensions(w, h, o || 1);
     }
     check(m !== 0xd8 && m !== 0xdc && m !== 0 && !(m >= 0xd0 && m <= 0xd7));
@@ -58,6 +61,7 @@ export function inspectJPEG(a: Uint8Array, headerOnly = false) {
             b[j + 2] <= 3,
         );
         ids.add(b[j]);
+        entropy.add(b[j], x, y, b[j + 2]);
       }
     } else if (m === 0xda) {
       check(frame && b[0] && b[0] <= ids.size && n === 6 + 2 * b[0]);
@@ -84,28 +88,7 @@ export function inspectJPEG(a: Uint8Array, headerOnly = false) {
               (ah & 15) <= 13 &&
               (ah >> 4 === 0 || ah >> 4 === (ah & 15) + 1),
       );
-      let start = i,
-        nextRestart = 0;
-      while (i < a.length) {
-        if (a[i++] !== 255) continue;
-        const marker = i - 1;
-        while (a[i] === 255) i++;
-        if (a[i] >= 0xd0 && a[i] <= 0xd7) {
-          check(
-            restart && marker > start && a[i] === 0xd0 + (nextRestart++ % 8),
-          );
-          start = ++i;
-          continue;
-        }
-        if (a[i] === 0) {
-          check(i === marker + 1);
-          i++;
-          continue;
-        }
-        i = marker;
-        break;
-      }
-      check(i > start);
+      i = entropy.scan(a, i, b, w, h, frame === 0xc2, restart);
     } else if (m === 0xdd) {
       check(n === 4);
       restart = view(b).getUint16(0);
@@ -115,6 +98,7 @@ export function inspectJPEG(a: Uint8Array, headerOnly = false) {
         const spec = b[j++];
         check((spec & 15) <= 3 && spec >> 4 <= 1);
         if (m === 0xdb) {
+          entropy.quant.add(spec & 15);
           const step = 1 + (spec >> 4);
           check(j + 64 * step <= b.length);
           for (let k = 0; k < 64; k++, j += step)
@@ -130,6 +114,10 @@ export function inspectJPEG(a: Uint8Array, headerOnly = false) {
             symbols += count;
           }
           check(symbols > 0 && symbols <= 256 && j + symbols <= b.length);
+          entropy.tables.set(
+            spec,
+            new Huffman(b.subarray(j - 16, j), b.subarray(j, j + symbols)),
+          );
           j += symbols;
         }
       }

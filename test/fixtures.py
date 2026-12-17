@@ -26,6 +26,27 @@ def generate():
         exif[274] = i
         image.save(root / f"rgba{i}.png", exif=exif, compress_level=0)
         image.convert("RGB").save(root / f"photo{i}.jpg", quality=98, exif=exif, progressive=i%2==0)
+    # Exercise multiple restart intervals and a partial final MCU row.
+    for progressive in [False, True]:
+        name = "progressive" if progressive else "baseline"
+        path = root / f"restart{name}.jpg"
+        image.convert("RGB").crop((0,0,91,43)).save(
+            path, quality=98, progressive=progressive, restart_marker_blocks=3)
+        data = path.read_bytes()
+        assert b"\xff\xd0" in data
+        (root / f"restartOrder{name}.bad").write_bytes(
+            data.replace(b"\xff\xd0", b"\xff\xd1", 1))
+        (root / f"restartShort{name}.bad").write_bytes(data[:-3] + b"\xff\xd9")
+    for i in [1, 2]:
+        data = (root / f"photo{i}.jpg").read_bytes()
+        sos = data.index(b"\xff\xda")
+        start = sos + 2 + int.from_bytes(data[sos+2:sos+4], "big")
+        (root / f"entropyShort{i}.bad").write_bytes(data[:start+1] + b"\xff\xd9")
+        (root / f"lastByteMissing{i}.bad").write_bytes(data[:-3] + b"\xff\xd9")
+        (root / f"extraEntropy{i}.bad").write_bytes(data[:-2] + b"\x00\xff\xd9")
+        if i == 2:
+            # Preserve complete earlier scans, but omit the final refinement.
+            (root / "missingScan.bad").write_bytes(data[:data.rindex(b"\xff\xda")] + b"\xff\xd9")
     palette = Image.new("P", (97, 32))
     palette.putpalette([11,79,213,17,111,223,231,44,61,22,66,31])
     palette.putdata([x%4 for x in range(97*32)])

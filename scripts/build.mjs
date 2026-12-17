@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, copyFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const wasm = readFileSync(".cache/encoder.wasm");
 const mod = new WebAssembly.Module(wasm);
@@ -47,3 +47,17 @@ writeFileSync(
     JSON.stringify(readFileSync("dist/worker.js", "utf8")) +
     ";\n",
 );
+
+// npm preserves input mode bits. Make all eight public package files
+// non-executable and identical across checkout and build umasks.
+for (const file of [
+  "LICENSE",
+  "README.md",
+  "THIRD_PARTY_NOTICES",
+  "package.json",
+  "dist/index.d.ts",
+  "dist/index.js",
+  "dist/source.js",
+  "dist/worker.js",
+])
+  chmodSync(file, 0o644);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   mkdtempSync,
@@ -91,7 +92,8 @@ async function request(page, name, mode = "default") {
   );
   return result;
 }
-async function suite(browser, url, full) {
+async function suite(browser, url, lane) {
+  const full = lane === "vite-production";
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
   page.on("pageerror", (e) => console.warn(e.message));
@@ -103,7 +105,16 @@ async function suite(browser, url, full) {
   );
   async function visit(policy = "default") {
     await page.goto(url + "?policy=" + policy);
-    await page.waitForFunction(() => !!window.compress);
+    await page.waitForFunction(() => typeof window.compress === "function");
+    assert.equal(await page.evaluate(() => window.buildLane), lane);
+    if (full)
+      assert.match(
+        await page
+          .locator("script[type=module][src]")
+          .first()
+          .getAttribute("src"),
+        /^\/nested\/app\/assets\/index-[\w-]+\.js$/,
+      );
   }
   await visit();
   const files = full
@@ -194,6 +205,32 @@ try {
     run("npm", ["pack", "--json", "--pack-destination", root], process.cwd()),
   );
   console.log("packed/unpacked", pack.size, pack.unpackedSize);
+  const archive = readFileSync(join(root, pack.filename));
+  const [repeat] = JSON.parse(
+    run("npm", ["pack", "--json", "--pack-destination", root], process.cwd()),
+  );
+  assert.equal(repeat.filename, pack.filename);
+  assert.ok(
+    archive.equals(readFileSync(join(root, repeat.filename))),
+    "npm pack output changed",
+  );
+  assert.ok(
+    pack.files.every((f) => f.mode === 0o644),
+    "all tar members must be 0644",
+  );
+  assert.equal(
+    pack.integrity,
+    "sha512-" + createHash("sha512").update(archive).digest("base64"),
+  );
+  console.log(
+    "two identical archives",
+    pack.filename,
+    "SHA-256",
+    createHash("sha256").update(archive).digest("hex"),
+    "integrity",
+    pack.integrity,
+  );
+
   assert.deepEqual(pack.files.map((x) => x.path).sort(), [
     "LICENSE",
     "README.md",
@@ -246,7 +283,11 @@ try {
     "nodenext",
     "usage.ts",
   ]);
-  put("app.js", entry);
+  put(
+    "app.js",
+    entry +
+      ';window.buildLane=import.meta.env.PROD?"vite-production":"vite-dev"',
+  );
   put("index.html", pageHTML);
   mkdirSync(join(root, "public"));
   const worker = run("node", [
@@ -264,44 +305,53 @@ try {
     );
     try {
       console.log("Vite production", engine.name(), b.version());
-      await suite(b, url, true);
-      if (engine !== chromium) continue;
-      console.log("Vite dev");
-      dev = await viteServer({
-        root,
-        base,
-        server: { host: "127.0.0.1", port: 0 },
-        logLevel: "warn",
-      });
-      await dev.listen();
-      await suite(b, dev.resolvedUrls.local[0], false);
-      await dev.close();
-      dev = null;
-      console.log("webpack production");
-      await new Promise((ok, fail) =>
-        webpack(
-          {
-            context: root,
-            mode: "production",
-            entry: "./app.js",
-            output: { path: out, filename: "app.js", publicPath: base },
-          },
-          (err, stats) =>
-            err || stats.hasErrors()
-              ? fail(err || Error(stats.toString()))
-              : ok(),
-        ),
-      );
-      put("dist/index.html", pageHTML);
-      await suite(b, url, false);
-      console.log("native ESM");
-      for (const file of ["index.js", "source.js"])
-        copyFileSync(join(worker, "..", file), join(out, file));
-      put("dist/app.js", entry.replace(packageName, "./index.js"));
-      await suite(b, url, false);
+      await suite(b, url, "vite-production");
     } finally {
       await b.close();
     }
+  }
+  // Complete the Vite matrix before replacing any served assets.
+  const b = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    console.log("Vite dev");
+    dev = await viteServer({
+      root,
+      base,
+      server: { host: "127.0.0.1", port: 0 },
+      logLevel: "warn",
+    });
+    await dev.listen();
+    await suite(b, dev.resolvedUrls.local[0], "vite-dev");
+    await dev.close();
+    dev = null;
+    console.log("webpack production");
+    put("app.js", entry + ';window.buildLane="webpack"');
+    await new Promise((ok, fail) =>
+      webpack(
+        {
+          context: root,
+          mode: "production",
+          entry: "./app.js",
+          output: { path: out, filename: "app.js", publicPath: base },
+        },
+        (err, stats) =>
+          err || stats.hasErrors()
+            ? fail(err || Error(stats.toString()))
+            : ok(),
+      ),
+    );
+    put("dist/index.html", pageHTML);
+    await suite(b, url, "webpack");
+    console.log("native ESM");
+    for (const file of ["index.js", "source.js"])
+      copyFileSync(join(worker, "..", file), join(out, file));
+    put(
+      "dist/app.js",
+      entry.replace(packageName, "./index.js") + ';window.buildLane="native"',
+    );
+    await suite(b, url, "native");
+  } finally {
+    await b.close();
   }
 } finally {
   serve.close();
