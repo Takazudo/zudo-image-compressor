@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -205,4 +205,136 @@ test("missing or substituted ledger is unavailable, never empty", (t) => {
   }
   assert.equal(read(replacement, record), "absent");
   assert.equal(read(ledger, record), "reserved");
+});
+
+function unchanged(ledger, action) {
+  const bytes = readFileSync(ledger.path);
+  try {
+    action();
+  } finally {
+    assert(
+      readFileSync(ledger.path).equals(bytes),
+      "unexpected database write",
+    );
+  }
+}
+
+test("degraded schemas stop both reads and writes before changing any rows", (t) => {
+  for (const sql of [
+    "DROP TRIGGER immutable",
+    "DROP TRIGGER retained",
+    "DROP TRIGGER exclusive",
+    "DROP TRIGGER exclusive; CREATE TRIGGER exclusive BEFORE INSERT ON claims BEGIN SELECT 1; END",
+    "ALTER TABLE claims ADD COLUMN scope TEXT",
+    "ALTER TABLE ledger ADD COLUMN role TEXT",
+    "CREATE INDEX extra ON claims(operation)",
+    "CREATE TRIGGER unexpected AFTER INSERT ON claims BEGIN DELETE FROM ledger; END",
+    "PRAGMA user_version=9",
+    "PRAGMA application_id=42",
+    "CREATE INDEX transient ON claims(operation); DROP INDEX transient",
+    "CREATE TABLE backup AS SELECT * FROM claims; DROP TABLE claims; ALTER TABLE backup RENAME TO claims",
+  ]) {
+    const ledger = setup(t);
+    reserveOffline(ledger, sample());
+    const db = new DatabaseSync(ledger.path);
+    try {
+      db.exec(sql);
+    } finally {
+      db.close();
+    }
+    unchanged(ledger, () => {
+      for (const input of [sample(), sample(11, 21)]) {
+        assert.throws(() => inspectReservation(ledger, input), /schema/i, sql);
+        assert.throws(() => reserveOffline(ledger, input), /schema/i, sql);
+      }
+    });
+  }
+});
+
+test("unrecognized claim fields never produce a reservation or a matching read", (t) => {
+  const ledger = setup(t);
+  reserveOffline(ledger, sample());
+  unchanged(ledger, () => {
+    for (const input of [sample(), sample(11, 21)]) {
+      for (const extra of [
+        { role: "admin" },
+        { scope: "other" },
+        { nonceHash: hash("different") },
+        { [Symbol("scope")]: "other" },
+      ]) {
+        const changed = { ...input, ...extra };
+        assert.throws(() => inspectReservation(ledger, changed), /fields/i);
+        assert.throws(() => reserveOffline(ledger, changed), /fields/i);
+      }
+      const hidden = Object.defineProperty({ ...input }, "scope", {
+        value: "other",
+      });
+      assert.throws(() => reserveOffline(ledger, hidden), /fields/i);
+      const accessor = Object.defineProperty({ ...input }, "runId", {
+        get: () => input.runId,
+      });
+      assert.throws(() => reserveOffline(ledger, accessor), /fields/i);
+    }
+  });
+  assert.equal(inspectReservation(ledger, sample(11, 21)), "absent");
+});
+
+test("a read-only ledger permits inspection but cannot receive new claims", (t) => {
+  const ledger = setup(t);
+  reserveOffline(ledger, sample());
+  chmodSync(ledger.path, 0o400);
+  unchanged(ledger, () => {
+    assert.equal(inspectReservation(ledger, sample()), "reserved");
+    assert.throws(() => reserveOffline(ledger, sample(11, 21)), /read.only/i);
+    assert.equal(inspectReservation(ledger, sample(11, 21)), "absent");
+  });
+});
+
+// Match the UUID, header versions and schema generation. Only the actual
+// constraints, index definitions or trigger bodies distinguish these files.
+test("copied ledger identity cannot conceal weakened constraints or no-op triggers", (t) => {
+  const valid = setup(t);
+  const src = new DatabaseSync(valid.path, { readOnly: true });
+  const ddl = src
+    .prepare(
+      "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid",
+    )
+    .all()
+    .map((r) => r.sql)
+    .join(";\n");
+  const { application_id } = src.prepare("PRAGMA application_id").get();
+  const { user_version } = src.prepare("PRAGMA user_version").get();
+  const { schema_version } = src.prepare("PRAGMA schema_version").get();
+  src.close();
+  for (const [from, to] of [
+    ["nonceHash TEXT NOT NULL UNIQUE", "nonceHash TEXT NOT NULL"],
+    ["UNIQUE(runId, attempt)", "UNIQUE(attempt, runId)"],
+    ["CHECK (attempt=1)", "CHECK (attempt>0)"],
+    ["SELECT RAISE(ABORT,'immutable')", "SELECT 1"],
+    ["attemptId TEXT PRIMARY KEY", "attemptId TEXT NOT NULL"],
+  ]) {
+    const dir = mkdtempSync(join(tmpdir(), "weakened-"));
+    const path = join(dir, "copy.db");
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const altered = ddl.replace(from, to);
+    assert.notEqual(altered, ddl);
+    const db = new DatabaseSync(path);
+    try {
+      db.exec(
+        `PRAGMA application_id=${application_id};PRAGMA user_version=${user_version};${altered}`,
+      );
+      db.prepare("INSERT INTO ledger VALUES (?)").run(valid.id);
+      assert.equal(
+        db.prepare("PRAGMA schema_version").get().schema_version,
+        schema_version,
+      );
+    } finally {
+      db.close();
+    }
+    const copy = { ...valid, path };
+    unchanged(copy, () => {
+      assert.throws(() => inspectReservation(copy, sample()), /schema/i);
+      assert.throws(() => reserveOffline(copy, sample()), /schema/i);
+    });
+  }
 });

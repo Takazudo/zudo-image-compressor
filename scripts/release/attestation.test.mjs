@@ -224,3 +224,16 @@ test("unsafe trusted inputs still fail when signer agrees", () => {
     denied(signed());
   }
 });
+
+test("unknown authority fields cannot be silently discarded before signing checks", () => {
+  const { signed } = fixture();
+  for (const extra of [{ role: "admin" }, { scope: "other" }]) {
+    const input = signed();
+    denied({ ...input, ...extra });
+    denied({ ...input, expected: { ...input.expected, ...extra } });
+    denied({ ...input, pin: { ...input.pin, ...extra } });
+    const altered = fixture().signed();
+    Object.assign(altered.expected.environments[0].reviewerIds, extra);
+    denied(altered);
+  }
+});

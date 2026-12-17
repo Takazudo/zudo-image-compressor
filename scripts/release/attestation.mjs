@@ -12,10 +12,60 @@ export function offlineAttemptId(runId, attempt) {
   return hash(canonical([domain, 1500327437, runId, attempt]));
 }
 
+// Do not project a broader caller contract into narrower signed facts.
+export function exactFields(value, fields) {
+  assert(
+    value && Object.getPrototypeOf(value) === Object.prototype,
+    "Expected plain fields",
+  );
+  const keys = Reflect.ownKeys(value);
+  assert(
+    keys.length === fields.length &&
+      keys.every((key) => {
+        const d = Object.getOwnPropertyDescriptor(value, key);
+        return (
+          fields.includes(key) && d.enumerable && Object.hasOwn(d, "value")
+        );
+      }),
+    "Unexpected, missing or non-data fields",
+  );
+}
+
+function denseArray(value, min, max = min) {
+  assert(
+    Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype,
+  );
+  assert(value.length >= min && value.length <= max);
+  assert.equal(
+    Reflect.ownKeys(value).length,
+    value.length + 1,
+    "Unexpected array fields",
+  );
+  for (let i = 0; i < value.length; i++) {
+    const d = Object.getOwnPropertyDescriptor(value, i);
+    assert(
+      d?.enumerable && Object.hasOwn(d, "value"),
+      "Missing or non-data array fields",
+    );
+  }
+}
+
 function snapshot(env, expectedName) {
+  exactFields(env, [
+    "name",
+    "id",
+    "ruleId",
+    "customBranchPolicies",
+    "protectedBranches",
+    "targets",
+    "preventSelfReview",
+    "reviewerIds",
+  ]);
+  denseArray(env.targets, 1);
+  exactFields(env.targets[0], ["type", "name"]);
   assert(id(env.id) && id(env.ruleId) && env.name === expectedName);
   const ids = env.reviewerIds;
-  assert(Array.isArray(ids) && ids.length > 0 && ids.length <= 6);
+  denseArray(ids, 1, 6);
   assert(ids.every((n, i) => id(n) && (!i || n > ids[i - 1])));
   // Reject extra rules (including tags), missing fields and ambiguous projections.
   assert.deepEqual(env, {
@@ -49,17 +99,29 @@ function canonical(value) {
 
 // The caller supplies trusted facts, never copied from the signed statement.
 // No production trust roots exist. Offline pins cannot enable production mode.
-export function verifyAttestation({
-  mode,
-  payload,
-  signature,
-  publicKey,
-  pin,
-  expected,
-  archive,
-  now,
-  claim,
-}) {
+export function verifyAttestation(input) {
+  exactFields(input, [
+    "mode",
+    "payload",
+    "signature",
+    "publicKey",
+    "pin",
+    "expected",
+    "archive",
+    "now",
+    "claim",
+  ]);
+  const {
+    mode,
+    payload,
+    signature,
+    publicKey,
+    pin,
+    expected,
+    archive,
+    now,
+    claim,
+  } = input;
   assert.equal(mode, "offline", "No production signers enrolled");
   assert(Buffer.isBuffer(payload) && payload.length <= 8192);
   assert(Buffer.isBuffer(signature) && signature.length === 64);
@@ -68,6 +130,23 @@ export function verifyAttestation({
       publicKey.type === "public" &&
       publicKey.asymmetricKeyType === "ed25519",
   );
+  exactFields(pin, ["domain", "reviewerId", "spkiSha256"]);
+  exactFields(expected, [
+    "operation",
+    "runId",
+    "attempt",
+    "actorId",
+    "triggeringActorId",
+    "reviewerId",
+    "workflowSha",
+    "sourceSha",
+    "version",
+    "rehearsalId",
+    "archiveSha256",
+    "challengeAt",
+    "nonce",
+    "environments",
+  ]);
   const fingerprint = hash(publicKey.export({ format: "der", type: "spki" }));
   assert.deepEqual(pin, {
     domain,
@@ -113,7 +192,7 @@ export function verifyAttestation({
     ![actorId, triggeringActorId, 128233].includes(reviewerId),
     "Observer must be independent of dispatcher and repository owner",
   );
-  assert(Array.isArray(environments) && environments.length === 2);
+  denseArray(environments, 2);
   snapshot(environments[0], "npm-release");
   snapshot(environments[1], "release-recovery");
   assert.notEqual(environments[0].id, environments[1].id);
