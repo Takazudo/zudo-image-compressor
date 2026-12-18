@@ -135,3 +135,11 @@ Reconcile the PR, exact integration SHA, run attempts, artifacts, registry versi
 - If main changes during recovery, restart recovery from the new main with the same original evidence and fresh recovery authority. Stop on any conflicting bytes, identity, tag, channel, release, unrelated history, missing CI or lost rehearsal run or digest receipt. Escalate for reviewed recovery. Never move tags, overwrite releases, downgrade latest or republish a version. If the release is already complete, report existing evidence.
 
 Return version and channel, npm and GitHub Release URLs, PR URL and head, accepted SHA and tag target, CI and rehearsal and delivery run URLs, archive SHA-256 and public SHA-512, provenance URL and matching workflow and revision, signatures and install, TypeScript and browser results, and any outstanding owner action. Distinguish rehearsal from public delivery.
+
+### Reviewed exception for the missing 0.2.0 GitHub records
+
+[Run 50244947064](https://github.com/Takazudo/zudo-image-compressor/actions/runs/50244947064) submitted 0.2.0 successfully on attempt 1. Public tarball propagation outlasted verification. Finish was skipped. The marker is spent. Never repeat the submission. Ordinary resume stays read-only.
+
+Only after independent review, Moya clearance and successful PR and main checks, the authenticated owner operator may dispatch `finish-020.yml` once on protected main with `control` equal to its reviewed merge SHA. That commit must directly follow `1f38b1507e4277522e3d4dff6e1e80ddd72af3a1`. This one-off workflow accepts no version, destination or package input. It has no npm write step or OIDC permission. Both the lightweight tag and Release must initially be absent. Check for drafts with authorized repository visibility before dispatch.
+
+The read-only job checks original CI, rehearsal, submission and immutable marker, public bytes, provenance, registry signatures, installation and browser behavior. The separate writer repeats the evidence and protection checks without installing packages. It can create only the missing pair in this procedure. Treat any stale read, pre-existing record, race, timeout or partial result as a stop requiring fresh reconciliation. Do not retry, rerun, update or delete. Verify both job conclusions, tag target and Release notes independently. A skipped job is not delivery.
