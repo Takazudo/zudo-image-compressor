@@ -41,6 +41,30 @@ function pump() {
   }
 }
 
+function trustedWorker(url: URL): boolean {
+  if (url.username || url.password) return false;
+  if (url.protocol === "https:" || url.protocol === "http:")
+    return url.origin === location.origin;
+
+  // Only the fixed bundled asset is eligible. Opaque origins never match.
+  const local = "tauri://localhost";
+  if (
+    url.href !== local + "/assets/compressor-worker.js" ||
+    url.origin !== local ||
+    globalThis.origin !== local ||
+    location.origin !== local
+  )
+    return false;
+  const page = new URL(location.href);
+  return (
+    page.origin === local &&
+    page.protocol === "tauri:" &&
+    page.host === "localhost" &&
+    !page.username &&
+    !page.password
+  );
+}
+
 export async function compressImage(
   input: Blob,
   { signal, workerUrl }: CompressOptions = {},
@@ -55,15 +79,13 @@ export async function compressImage(
   if (workerUrl !== undefined) {
     if (!(workerUrl instanceof URL))
       throw new CompressionError("WORKER_FAILED");
-    const url = new URL(workerUrl.href);
-    if (
-      !["https:", "http:"].includes(url.protocol) ||
-      url.origin !== location.origin ||
-      url.username ||
-      url.password
-    )
-      throw new CompressionError("WORKER_FAILED");
-    external = url.href;
+    try {
+      const url = new URL(workerUrl.href);
+      if (trustedWorker(url)) external = url.href;
+    } catch {
+      // Malformed URL or missing document context.
+    }
+    if (!external) throw new CompressionError("WORKER_FAILED");
   }
   return new Promise((resolve, reject) => {
     let active = false,
