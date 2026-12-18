@@ -1,0 +1,61 @@
+name: Reconcile public 0.2.0 GitHub records
+on:
+  workflow_dispatch:
+    inputs:
+      control:
+        description: Exact reviewed recovery commit on main
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: compressor-release
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Takazudo/zudo-image-compressor' && github.actor_id == '128233' && github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.sha == inputs.control
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - run: bash scripts/release/setup.sh
+      - run: bash scripts/release/consumer-tools.sh
+      - run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - run: node scripts/release/finish-020.mjs verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          npm_config_cache: ${{ runner.temp }}/fresh-npm-020
+  finish:
+    needs: verify
+    if: success() && needs.verify.result == 'success' && github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.sha == inputs.control && github.actor_id == '128233'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - run: node scripts/release/finish-020.mjs finish
+        env:
+          VERIFIED: ${{ needs.verify.result }}
+          GH_TOKEN: ${{ github.token }}
