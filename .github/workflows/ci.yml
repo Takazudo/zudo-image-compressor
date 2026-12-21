@@ -37,6 +37,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
       - run: pnpm build
       - run: git diff --exit-code -- THIRD_PARTY_NOTICES
       - run: pnpm test

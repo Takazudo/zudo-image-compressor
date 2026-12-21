@@ -1,6 +1,6 @@
 # Compressor documentation
 
-Generated with create-zudo-doc 17.0.2. Run these commands in docs/ with Node 26.15.0.
+Generated with create-zudo-doc 19.1.1. Run these commands in docs/ with Node 26.15.0.
 
 ```sh
 npm ci --ignore-scripts
@@ -15,7 +15,7 @@ Edit matching MDX paths under src/content/docs and src/content/docs-ja. Getting 
 
 ## Demo and upgrades
 
-The demo uses npm 0.1.0. Development and build copy the locked package's browser modules, matching worker and license notices into public/compressor/. Keep these generated files out of Git. The demo processes a generated tile or a local file without uploading it. The browser check compares the built assets to the installed files and exercises both CSP modes, keyboard controls, cancellation, invalid input, original fallback, preview cleanup and actual PNG and JPEG conversion.
+The demo uses npm 0.2.0. Development and build copy the locked package's browser modules, matching worker and license notices into public/compressor/. Keep these generated files out of Git. The demo processes a generated tile or a local file without uploading it. The browser check compares the built assets to the installed files and exercises both CSP modes, keyboard controls, cancellation, invalid input, original fallback, preview cleanup and actual PNG and JPEG conversion.
 
 When upgrading, pin the reviewed version with npm install --save-exact, update both guides and changelogs, then repeat validation and the Chromium check from a clean install.
 
