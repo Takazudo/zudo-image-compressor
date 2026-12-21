@@ -9,6 +9,19 @@ export default defineConfig(
     adapter: "@takazudo/zfb-adapter-cloudflare",
     logo: "/favicon.svg",
     headerBrand: { icon: "/favicon.svg" },
+    favicon: {
+      svg: "/favicon.svg",
+      ico: "/favicon.ico",
+      png32: "/favicon-32x32.png",
+      png16: "/favicon-16x16.png",
+    },
+    metaTags: {
+      description: true,
+      keywords: false,
+      ogImage: "/img/social-card.png",
+      ogSiteName: true,
+      twitterCard: "summary_large_image",
+    },
     home: {
       wide: true,
       introMarkdown: "Try version 0.2.0 in your browser.\n\nKeep every pixel of a transparent PNG or trade JPEG detail for a smaller file. If WebP would take as much space or more, you get the original back.",
