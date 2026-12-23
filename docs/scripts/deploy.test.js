@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { active, deploy, differences, flags, live, remote, route } from "./deploy.js";
+import { active, deploy, differences, live, remote, route } from "./deploy.js";
 
 test("read one fully served version and refuse a split or unknown deployment", () => {
   const served = (...percentages) => [{ versions: percentages.map(percentage => ({ version_id: "v1", percentage })) }];
@@ -73,13 +73,4 @@ test("list every remote setting a deploy would replace", async () => {
     mutate(state);
     assert.equal(differences(await inspect(state), config).length, 1);
   }
-});
-
-test("force only the known hand-uploaded version, and only when nothing else would change", async () => {
-  const known = "9b463d24-ed66-4144-aa17-77728203d366";
-  const state = await inspect(worker());
-  assert.deepEqual(flags(known, state, config), ["--force"]);
-  assert.deepEqual(flags("v2", state, config), []);
-  assert.deepEqual(flags(known, { ...state, source: "wrangler" }, config), []);
-  assert.throws(() => flags(known, { ...state, workersDev: true }, config), /would change/);
 });

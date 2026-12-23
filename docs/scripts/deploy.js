@@ -11,9 +11,6 @@ import { repeat, source, Superseded } from "./admit.js";
 const service = "zudo-image-compressor-docs";
 const origin = "https://zudo-image-compressor.zudolab.dev";
 const output = "/.cloudflare/output/v1/workers/default/";
-// Uploaded by hand through the script API on 2026-12-17. cf refuses to replace such a version
-// without --force. Only this one may be taken over; every later conflict must stop the deploy.
-const handUploaded = "9b463d24-ed66-4144-aa17-77728203d366";
 
 export function active(deployments) {
   const versions = deployments?.[0]?.versions;
@@ -84,13 +81,6 @@ export function differences(state, config) {
     if (!unset(value)) compare(name, value, undefined);
   }
   return found;
-}
-
-export function flags(version, state, config) {
-  if (version !== handUploaded || state.source !== "api") return [];
-  const found = differences(state, config);
-  assert.deepEqual(found, [], "the hand-uploaded Worker has settings this deploy would change");
-  return ["--force"];
 }
 
 export async function deploy(inspect, recheck, submit) {
@@ -173,13 +163,10 @@ if (import.meta.main) {
   const digest = createHash("sha256").update(readFileSync(env.RUNNER_TEMP + "/production.tar.gz")).digest("hex");
   const cwd = env.RUNNER_TEMP + "/production";
   try {
-    const version = await served(read);
-    const force = version === handUploaded ? flags(version, await remote(read, version), load(cwd)) : [];
-    console.log(force.length ? "Taking over the hand-uploaded version" : "Strict deployment");
     await deploy(() => served(read), () => repeat(record, sha, digest), () =>
       execFileSync(env.GITHUB_WORKSPACE + "/docs/node_modules/.bin/cf",
         ["deploy", "--prebuilt", "--mode", "production", "--no-provision",
-          "--message", "docs " + sha + " artifact " + record.artifact, ...force],
+          "--message", "docs " + sha + " artifact " + record.artifact],
         { cwd, timeout: 180000, stdio: "inherit" }));
     const files = expected(cwd + output + "assets");
     await live(files, path => fetch(origin + path, {
