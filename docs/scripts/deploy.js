@@ -72,10 +72,13 @@ export function differences(state, config) {
   for (const name of ["compatibilityDate", "compatibilityFlags", "env", "domains", "workersDev", "previewUrls"]) {
     compare(name, state[name], config[name]);
   }
-  const { not_found_handling, run_worker_first = false, html_handling = "auto-trailing-slash", ...assets } = state.assets;
+  // Cloudflare reports its defaults explicitly, so compare against them where the configuration is silent.
+  const { not_found_handling, run_worker_first = false, html_handling = "auto-trailing-slash", base_path = "/",
+    ...assets } = state.assets;
   compare("assets.notFoundHandling", not_found_handling, config.assets.notFoundHandling);
   compare("assets.runWorkerFirst", run_worker_first, config.assets.runWorkerFirst);
   compare("assets.htmlHandling", html_handling, config.assets.htmlHandling ?? "auto-trailing-slash");
+  compare("assets.basePath", base_path, config.assets.basePath ?? "/");
   // The configuration declares none of these, so a deploy would drop them.
   for (const [name, value] of Object.entries({ ...assets, schedules: state.schedules, ...state.rest })) {
     if (!unset(value)) compare(name, value, undefined);

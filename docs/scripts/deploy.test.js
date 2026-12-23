@@ -54,7 +54,8 @@ function worker() {
     subdomain: { enabled: false, previews_enabled: false },
     domains: [{ hostname: "docs.example", service: "zudo-image-compressor-docs" }, { hostname: "x", service: "other" }],
     schedules: { schedules: [] },
-    v1: { assets: { config: { not_found_handling: "404-page" } } },
+    v1: { assets: { config: { html_handling: "auto-trailing-slash", not_found_handling: "404-page",
+      run_worker_first: false, base_path: "/" } } },
     "zudo-image-compressor-docs": { default_environment: { script: { last_deployed_from: "api" } } },
   };
 }
@@ -66,7 +67,7 @@ test("list every remote setting a deploy would replace", async () => {
     w => w.settings.compatibility_date = "2025-01-01", w => w.settings.bindings.push({ name: "KEY", type: "secret_text" }),
     w => w["script-settings"].observability.enabled = true, w => w.subdomain.enabled = true,
     w => w.domains[0].hostname = "old.example", w => w.schedules.schedules.push({ cron: "* * * * *" }),
-    w => w.v1.assets.config.html_handling = "none", w => w.settings.placement = { mode: "smart" },
+    w => w.v1.assets.config.html_handling = "none", w => w.v1.assets.config.base_path = "/docs", w => w.settings.placement = { mode: "smart" },
   ]) {
     const state = worker();
     mutate(state);
