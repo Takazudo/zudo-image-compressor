@@ -4,6 +4,11 @@ on:
     branches: [main]
   # Deploys the current main again. Its push checks must already have passed.
   workflow_dispatch:
+    inputs:
+      inspect:
+        description: Only compare the live Worker settings with the configuration
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +22,7 @@ jobs:
     outputs:
       record: ${{ steps.admit.outputs.record }}
       current: ${{ steps.verify.outputs.current }}
-    if: github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    if: (!inputs.inspect) && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -63,6 +68,32 @@ jobs:
           ADMISSION: ${{ steps.admit.outputs.record }}
           GH_TOKEN: ${{ github.token }}
           REBUILD: "1"
+
+  # Read-only, so it also works while CF_WORKERS_DEPLOY is off.
+  inspect:
+    if: inputs.inspect && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: docs-production
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm run check:prebuilt
+      - name: Compare settings without changing anything
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/deploy.js --inspect
 
   # CF_WORKERS_DEPLOY is the off switch. While it is not 'true', only the candidate runs.
   deploy:

@@ -5,10 +5,15 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { repeat, source, Superseded } from "./admit.js";
 
 const service = "zudo-image-compressor-docs";
 const origin = "https://zudo-image-compressor.zudolab.dev";
+const output = "/.cloudflare/output/v1/workers/default/";
+// Uploaded by hand through the script API on 2026-12-17. cf refuses to replace such a version
+// without --force. Only this one may be taken over; every later conflict must stop the deploy.
+const handUploaded = "9b463d24-ed66-4144-aa17-77728203d366";
 
 export function active(deployments) {
   const versions = deployments?.[0]?.versions;
@@ -17,15 +22,72 @@ export function active(deployments) {
   return versions[0].version_id;
 }
 
-async function deployed(env) {
-  const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" +
-    env.CLOUDFLARE_ACCOUNT_ID + "/workers/scripts/" + service + "/deployments", {
-    headers: { Authorization: "Bearer " + env.CLOUDFLARE_API_TOKEN },
-    redirect: "error", signal: AbortSignal.timeout(15000),
-  });
-  // Report the status only. Account details stay out of public logs.
-  assert.ok(response.ok, "Cloudflare deployment read failed: HTTP " + response.status);
-  return active((await response.json()).result.deployments);
+function reader(env) {
+  const base = "https://api.cloudflare.com/client/v4/accounts/" + env.CLOUDFLARE_ACCOUNT_ID + "/workers/";
+  return async path => {
+    const response = await fetch(base + path, {
+      headers: { Authorization: "Bearer " + env.CLOUDFLARE_API_TOKEN },
+      redirect: "error", signal: AbortSignal.timeout(15000),
+    });
+    // Report the status only. Account details stay out of public logs.
+    assert.ok(response.ok, "Cloudflare read failed: " + path + " HTTP " + response.status);
+    return (await response.json()).result;
+  };
+}
+
+const served = async read => active((await read("scripts/" + service + "/deployments")).deployments);
+
+// Settings a deploy can replace. Identifiers and binding values are left out, because the logs are public.
+export async function remote(read, version) {
+  const script = "scripts/" + service;
+  const [settings, extra, subdomain, domains, crons, details, info] = await Promise.all([
+    read(script + "/settings"), read(script + "/script-settings"), read(script + "/subdomain"), read("domains"),
+    read(script + "/schedules"), read("workers/" + service + "/versions/" + version), read("services/" + service),
+  ]);
+  const { compatibility_date, compatibility_flags, bindings, usage_model, annotations, etag, ...rest } =
+    { ...settings, ...extra };
+  return {
+    source: info.default_environment.script.last_deployed_from,
+    compatibilityDate: compatibility_date,
+    compatibilityFlags: compatibility_flags,
+    env: Object.fromEntries(bindings.map(({ name, type }) => [name, { type }])),
+    assets: details.assets?.config ?? {},
+    domains: domains.filter(domain => domain.service === service).map(domain => domain.hostname),
+    workersDev: subdomain.enabled,
+    previewUrls: subdomain.previews_enabled,
+    schedules: crons.schedules.map(({ cron }) => cron),
+    rest,
+  };
+}
+
+const unset = value => !value || (typeof value === "object" && Object.values(value).every(unset));
+
+export function differences(state, config) {
+  const found = [];
+  const compare = (name, actual, wanted) => {
+    if (!isDeepStrictEqual(actual, wanted)) {
+      found.push(name + ": " + JSON.stringify(actual) + " -> " + JSON.stringify(wanted));
+    }
+  };
+  for (const name of ["compatibilityDate", "compatibilityFlags", "env", "domains", "workersDev", "previewUrls"]) {
+    compare(name, state[name], config[name]);
+  }
+  const { not_found_handling, run_worker_first = false, html_handling = "auto-trailing-slash", ...assets } = state.assets;
+  compare("assets.notFoundHandling", not_found_handling, config.assets.notFoundHandling);
+  compare("assets.runWorkerFirst", run_worker_first, config.assets.runWorkerFirst);
+  compare("assets.htmlHandling", html_handling, config.assets.htmlHandling ?? "auto-trailing-slash");
+  // The configuration declares none of these, so a deploy would drop them.
+  for (const [name, value] of Object.entries({ ...assets, schedules: state.schedules, ...state.rest })) {
+    if (!unset(value)) compare(name, value, undefined);
+  }
+  return found;
+}
+
+export function flags(version, state, config) {
+  if (version !== handUploaded || state.source !== "api") return [];
+  const found = differences(state, config);
+  assert.deepEqual(found, [], "the hand-uploaded Worker has settings this deploy would change");
+  return ["--force"];
 }
 
 export async function deploy(inspect, recheck, submit) {
@@ -95,17 +157,28 @@ if (import.meta.main) {
   const env = process.env;
   assert.ok(env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID,
     "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are not configured");
+  const read = reader(env);
+  const load = root => JSON.parse(readFileSync(root + output + "worker.config.json", "utf8"));
+  if (process.argv[2] === "--inspect") {
+    const state = await remote(read, await served(read));
+    console.log(JSON.stringify(state, null, 2));
+    console.log("A deploy would change:", differences(state, load(process.cwd())));
+    process.exit();
+  }
   const sha = source(env, execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim());
   const record = JSON.parse(env.ADMISSION);
   const digest = createHash("sha256").update(readFileSync(env.RUNNER_TEMP + "/production.tar.gz")).digest("hex");
   const cwd = env.RUNNER_TEMP + "/production";
   try {
-    await deploy(() => deployed(env), () => repeat(record, sha, digest), () =>
+    const version = await served(read);
+    const force = version === handUploaded ? flags(version, await remote(read, version), load(cwd)) : [];
+    console.log(force.length ? "Taking over the hand-uploaded version" : "Strict deployment");
+    await deploy(() => served(read), () => repeat(record, sha, digest), () =>
       execFileSync(env.GITHUB_WORKSPACE + "/docs/node_modules/.bin/cf",
         ["deploy", "--prebuilt", "--mode", "production", "--no-provision",
-          "--message", "docs " + sha + " artifact " + record.artifact],
+          "--message", "docs " + sha + " artifact " + record.artifact, ...force],
         { cwd, timeout: 180000, stdio: "inherit" }));
-    const files = expected(cwd + "/.cloudflare/output/v1/workers/default/assets");
+    const files = expected(cwd + output + "assets");
     await live(files, path => fetch(origin + path, {
       redirect: "manual", signal: AbortSignal.timeout(15000), headers: { "Cache-Control": "no-cache" },
     }));
