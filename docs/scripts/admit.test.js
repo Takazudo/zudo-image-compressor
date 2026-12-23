@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { admit, checks, source, repeat } from "./admit.js";
+import { admit, checks, get, source, repeat } from "./admit.js";
 
 const sha = "a".repeat(40);
 const digest = "b".repeat(64);
@@ -77,4 +77,21 @@ test("repeat the entire admission including Package CI identity", async () => {
     await assert.rejects(repeat({ ...initial, [field]: field === "pkg" ? 99 : "changed" }, sha, digest, f.read),
       /admission changed/);
   }
+});
+
+test("authenticate provider reads only when a token exists and report the status", async t => {
+  const calls = [];
+  let response = () => Response.json({ ok: true });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push([url, options.headers.Authorization]);
+    return response();
+  });
+  assert.deepEqual(await get("branches/main", "read-only"), { ok: true });
+  await get("branches/main", "");
+  const url = "https://api.github.com/repos/Takazudo/zudo-image-compressor/branches/main";
+  assert.deepEqual(calls, [[url, "Bearer read-only"], [url, undefined]]);
+  response = () => new Response("{}", { status: 403 });
+  await assert.rejects(get("branches/main", ""), /unavailable: HTTP 403/);
+  response = () => Response.json([], { headers: { link: "next" } });
+  await assert.rejects(get("branches/main", ""), /paginated/);
 });
