@@ -26,11 +26,15 @@ export function source(env, head) {
   return head;
 }
 
-async function get(path) {
+export async function get(path, token = process.env.GH_TOKEN) {
+  const headers = { "Cache-Control": "no-cache" };
+  // Anonymous reads share a small hourly quota per runner IP. Workers Builds has no token.
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
-    signal: AbortSignal.timeout(10000), redirect: "error", headers: { "Cache-Control": "no-cache" },
+    signal: AbortSignal.timeout(10000), redirect: "error", headers,
   });
-  assert.ok(response.ok && !response.headers.get("link"), path + " unavailable or paginated");
+  assert.ok(response.ok, `${path} unavailable: HTTP ${response.status}`);
+  assert.ok(!response.headers.get("link"), path + " paginated");
   return response.json();
 }
 
@@ -44,7 +48,7 @@ function one(list) {
   return list[0];
 }
 
-export async function checks(sha, read = get, pause = sleep, polls = 15) {
+export async function checks(sha, read = path => get(path), pause = sleep, polls = 15) {
   const rules = await read("rules/branches/main");
   for (const type of ["deletion", "non_fast_forward", "pull_request", "required_status_checks"]) {
     const { parameters } = one(rules.filter(rule => rule.type === type));
@@ -87,7 +91,7 @@ export async function checks(sha, read = get, pause = sleep, polls = 15) {
   throw Error("CI timeout");
 }
 
-export async function admit(sha, digest, read = get) {
+export async function admit(sha, digest, read = path => get(path)) {
   assert.match(digest, /^[a-f0-9]{64}$/);
   const [docs, pkg] = await checks(sha, read);
   const page = await read(`actions/runs/${docs}/artifacts?per_page=100`);
@@ -103,7 +107,7 @@ export async function admit(sha, digest, read = get) {
   return { docs, pkg, artifact: artifact.id, zip: artifact.digest, digest };
 }
 
-export async function repeat(expected, sha, digest, read = get) {
+export async function repeat(expected, sha, digest, read = path => get(path)) {
   const actual = await admit(sha, digest, read);
   assert.deepEqual(actual, expected, "admission changed");
 }
