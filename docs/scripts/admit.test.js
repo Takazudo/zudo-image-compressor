@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { admit, checks, get, source, repeat } from "./admit.js";
+import { admit, checks, get, source, repeat, Superseded } from "./admit.js";
 
 const sha = "a".repeat(40);
 const digest = "b".repeat(64);
@@ -16,6 +16,8 @@ test("bind provider checkout", () => {
     for (const key of Object.keys(env)) assert.throws(() => source({ ...env, [key]: "" }, sha));
     assert.throws(() => source(env, "f".repeat(40)));
   }
+  assert.equal(source({ ...actions, GITHUB_EVENT_NAME: "workflow_dispatch" }, sha), sha);
+  assert.throws(() => source({ ...actions, GITHUB_EVENT_NAME: "pull_request" }, sha));
 });
 
 function fixture() {
@@ -66,7 +68,7 @@ test("refuse timeout, API error and main advancing during admission", async () =
   await assert.rejects(admit(sha, digest, async path => {
     if (path.includes("artifacts")) g.main.commit.sha = "f".repeat(40);
     return g.read(path);
-  }), /main changed/);
+  }), Superseded);
 });
 
 test("repeat the entire admission including Package CI identity", async () => {

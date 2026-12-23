@@ -2,9 +2,9 @@ name: Documentation checks
 on:
   pull_request:
     paths: ['docs/**', '.github/workflows/docs-deploy.yml', '.github/workflows/docs-checks.yml']
+  # Every main push, so the newest commit always has a build to deploy.
   push:
     branches: [main]
-    paths: ['docs/**', '.github/workflows/docs-deploy.yml', '.github/workflows/docs-checks.yml']
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
           node-version: 26.15.0
           package-manager-cache: false
       - run: npm ci --ignore-scripts
-      - run: node --test scripts/admit.test.js scripts/rollout.test.js
+      - run: node --test scripts/admit.test.js scripts/deploy.test.js
       - run: python3 -B scripts/test_archive.py
       - run: npm run validate
       - name: Check locale destinations and local image compression

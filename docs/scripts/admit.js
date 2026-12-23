@@ -8,6 +8,9 @@ const repo = "Takazudo/zudo-image-compressor";
 const id = 1500327437;
 const shaPattern = /^[a-f0-9]{40}$/;
 
+// A newer main push runs its own checks and deploy, so stopping here is not a failure.
+export class Superseded extends Error {}
+
 export function source(env, head) {
   assert.match(head, shaPattern);
   if (env.WORKERS_CI === "1") {
@@ -19,7 +22,7 @@ export function source(env, head) {
     assert.equal(env.GITHUB_REPOSITORY, repo);
     assert.equal(env.GITHUB_REF, "refs/heads/main");
     assert.equal(env.GITHUB_REF_PROTECTED, "true");
-    assert.equal(env.GITHUB_EVENT_NAME, "push");
+    assert.ok(["push", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME));
     assert.equal(env.GITHUB_RUN_ATTEMPT, "1");
     assert.equal(env.GITHUB_SHA, head);
   }
@@ -40,7 +43,9 @@ export async function get(path, token = process.env.GH_TOKEN) {
 
 async function current(sha, read) {
   const main = await read("branches/main");
-  assert.ok(main.protected === true && main.commit.sha === sha, "main changed or unprotected");
+  assert.equal(main.protected, true, "main unprotected");
+  assert.match(main.commit.sha, shaPattern);
+  if (main.commit.sha !== sha) throw new Superseded("main changed");
 }
 
 function one(list) {
@@ -115,9 +120,15 @@ export async function repeat(expected, sha, digest, read = path => get(path)) {
 if (import.meta.main) {
   const sha = source(process.env, execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim());
   const digest = createHash("sha256").update(readFileSync(process.argv[2])).digest("hex");
-  if (process.env.ADMISSION) {
-    await repeat(JSON.parse(process.env.ADMISSION), sha, digest);
-  } else {
-    console.log("record=" + JSON.stringify(await admit(sha, digest)));
+  try {
+    if (process.env.ADMISSION) {
+      await repeat(JSON.parse(process.env.ADMISSION), sha, digest);
+      console.log("current=true");
+    } else {
+      console.log("record=" + JSON.stringify(await admit(sha, digest)));
+    }
+  } catch (error) {
+    if (!(error instanceof Superseded)) throw error;
+    console.error("::notice::main moved on, and that push deploys itself. Stopping here.");
   }
 }

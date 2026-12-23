@@ -1,8 +1,9 @@
-name: Docs deployment candidate
+name: Docs deployment
 on:
   push:
     branches: [main]
-    paths: ['docs/**', '.github/workflows/docs-deploy.yml', '.github/workflows/docs-checks.yml']
+  # Deploys the current main again. Its push checks must already have passed.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,6 +16,7 @@ jobs:
   candidate:
     outputs:
       record: ${{ steps.admit.outputs.record }}
+      current: ${{ steps.verify.outputs.current }}
     if: github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -42,6 +44,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.admit.outputs.record != ''
         with:
           github-token: ${{ github.token }}
           run-id: ${{ fromJSON(steps.admit.outputs.record).docs }}
@@ -51,18 +54,19 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/retained
       - name: Verify retained bytes and recheck admission
+        id: verify
+        if: steps.admit.outputs.record != ''
         run: |
           python3 -B scripts/verify_archive.py
-          node scripts/admit.js "$RUNNER_TEMP/production.tar.gz"
+          node scripts/admit.js "$RUNNER_TEMP/production.tar.gz" >> "$GITHUB_OUTPUT"
         env:
           ADMISSION: ${{ steps.admit.outputs.record }}
           GH_TOKEN: ${{ github.token }}
           REBUILD: "1"
 
-  # Activation requires a separate review, provider drift checks and an
-  # approved main-only credential boundary. No repository variable can opt in.
-  rollout:
-    if: ${{ false }}
+  # CF_WORKERS_DEPLOY is the off switch. While it is not 'true', only the candidate runs.
+  deploy:
+    if: needs.candidate.outputs.current == 'true' && vars.CF_WORKERS_DEPLOY == 'true' && github.run_attempt == 1
     needs: candidate
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -90,15 +94,12 @@ jobs:
         working-directory: docs
         env:
           ADMISSION: ${{ needs.candidate.outputs.record }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 -B scripts/verify_archive.py
-          node scripts/admit.js "$RUNNER_TEMP/production.tar.gz"
-      - name: Check provider state, submit once and reconcile
+        run: python3 -B scripts/verify_archive.py
+      - name: Deploy once and verify the public site
         env:
           ADMISSION: ${{ needs.candidate.outputs.record }}
           GH_TOKEN: ${{ github.token }}
-          DOCS_BASELINE: ${{ vars.DOCS_BASELINE }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node docs/scripts/rollout.js
+          CF_SEND_TELEMETRY: "false"
+        run: node docs/scripts/deploy.js
