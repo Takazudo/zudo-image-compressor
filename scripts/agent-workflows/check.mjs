@@ -68,21 +68,39 @@ export function check(root = ".", write = false) {
   const registered = [...names, "l-make-release"];
   for (const client of [".agents", ".claude", ".grok", ".codex"]) {
     const dir = join(root, client, "skills");
+    for (const part of [join(root, client), dir])
+      assert(
+        !lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink(),
+        part,
+      );
     if (!existsSync(dir)) continue;
     for (const folder of readdirSync(dir)) {
       const path = join(dir, folder, "SKILL.md");
-      if (!existsSync(path)) continue;
-      const front = readFileSync(path, "utf8").match(
-        /^---\r?\n([\s\S]*?)\r?\n---/,
-      );
-      for (const [, id] of front?.[1].matchAll(/^name:\s*["']?([\w-]+)/gm) ??
-        []) {
-        if (registered.includes(id))
-          assert(
-            folder === id && client !== ".codex",
-            "duplicate " + id + " in " + path,
-          );
+      assert(!lstatSync(join(dir, folder)).isSymbolicLink(), path);
+      if (!lstatSync(path, { throwIfNoEntry: false })) continue;
+      // Accept a small, unambiguous frontmatter subset without a YAML dependency.
+      // Never guess a registration from escapes, aliases or multiline scalars.
+      const body = read(client + "/skills/" + folder + "/SKILL.md");
+      const front = body.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+      assert(front, "missing frontmatter " + path);
+      let id;
+      for (const line of front[1].split(/\r?\n/)) {
+        if (/^\s*(?:#.*)?$/.test(line)) continue;
+        const field = line.match(/^([a-zA-Z][\w-]*):[ \t]+(.+)$/);
+        assert(field, "ambiguous field " + path);
+        if (field[1] !== "name") continue;
+        const scalar = field[2].match(
+          /^(["']?)([\w-]+)\1(?:[ \t]+#.*)?[ \t]*$/,
+        );
+        assert(!id && scalar, "ambiguous name " + path);
+        id = scalar[2];
       }
+      assert(id, "missing name " + path);
+      if (registered.includes(id))
+        assert(
+          folder === id && client !== ".codex",
+          "duplicate " + id + " in " + path,
+        );
     }
   }
   for (const name of [...names, "l-make-release"]) {

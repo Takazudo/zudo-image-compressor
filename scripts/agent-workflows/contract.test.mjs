@@ -16,6 +16,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { check, names } from "./check.mjs";
 import { plan, audit, cli } from "./resolve-bumps.mjs";
+import { createHash } from "node:crypto";
 import { checks, decide } from "./round.mjs";
 
 const read = (p) => readFileSync(p, "utf8");
@@ -41,6 +42,10 @@ test("regular entries, legacy pointers, argument contract and scoped imports in 
   for (const file of ["AGENTS.md", "CLAUDE.md", ".agents", ".claude", ".grok"])
     cpSync(file, join(root, file), { recursive: true });
   check(root);
+  const alias = join(root, ".agents/skills/linked");
+  symlinkSync("l-release", alias, "dir");
+  assert.throws(() => check(root, true));
+  rmSync(alias);
   const original = snapshot();
   check(root, true);
   check(root, true);
@@ -260,6 +265,21 @@ test("composite has a single lookup per name, native audits before and after, dr
 });
 
 const sha = (c) => c.repeat(40);
+function receipt(r) {
+  const { pr, tree, run, attempt } = r.ci;
+  const record = [
+    "package-ci-v1",
+    "pull_request",
+    1500327437,
+    pr,
+    r.base,
+    r.head,
+    tree,
+    run,
+    attempt,
+  ].join(" ");
+  return "Package receipt " + createHash("sha256").update(record).digest("hex");
+}
 function release() {
   const round = {
     head: sha("a"),
@@ -267,6 +287,8 @@ function release() {
     frozen: sha("c"),
     accepted: sha("d"),
     destinations: ["one", "two"],
+    versions: { one: "0.3.0", two: "0.2.1-next.1" },
+    ci: { pr: 38, tree: sha("e"), run: 123, attempt: 1 },
   };
   return {
     target: "main",
@@ -274,10 +296,13 @@ function release() {
     approval: { ...structuredClone(round), authorized: true },
     evidence: {
       ...structuredClone(round),
-      results: Object.fromEntries(checks.map((k) => [k, "success"])),
+      results: Object.fromEntries(
+        checks.concat(receipt(round)).map((k) => [k, "success"]),
+      ),
     },
     ledger: round.destinations.map((destination) => ({
       destination,
+      version: round.versions[destination],
       state: "unused",
       attempted: false,
       registry: "confirmed-free",
@@ -313,7 +338,10 @@ test("validate every destination before writer, sync and features never ship, bo
   assert.deepEqual(writes, []);
   const r = release();
   r.currentDevelop = sha("e");
+  delete r.evidence.results[receipt(r.round)];
   r.round.head = r.approval.head = r.evidence.head = sha("f");
+  assert.throws(() => run(r));
+  r.evidence.results[receipt(r.round)] = "success";
   run(r);
   assert.deepEqual(
     writes.map((x) => x.frozen),
@@ -321,6 +349,7 @@ test("validate every destination before writer, sync and features never ship, bo
   );
   r.ledger[0] = {
     destination: "one",
+    version: r.round.versions.one,
     state: "verified",
     attempted: true,
     registry: "matching",
@@ -333,6 +362,7 @@ test("validate every destination before writer, sync and features never ship, bo
   r.ledger[1] = {
     ...r.ledger[0],
     destination: "two",
+    version: r.round.versions.two,
     state: "missing-metadata",
   };
   assert.deepEqual(
@@ -416,4 +446,85 @@ test("24-hour policy with the sole scoped exemption", () => {
     h * 60 >= Number(policy.match(/minimumReleaseAge: (\d+)/)[1]);
   assert(allowed("@takazudo/new", 1) && allowed("normal", 25));
   assert(!allowed("@other/new", 1) && !allowed("create-example", 1));
+});
+
+for (const declaration of [
+  '"name": l-release',
+  'name: "l-\\u0072elease"',
+  "name: >-\n  l-release",
+  "name: unrelated\nname: unrelated",
+  'name: unrelated\n"na\\u006de": l-release',
+]) {
+  test(
+    "reject hidden or ambiguous registration " + JSON.stringify(declaration),
+    (t) => {
+      const { root, put } = fixture(t);
+      for (const file of [
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".agents",
+        ".claude",
+        ".grok",
+      ])
+        cpSync(file, join(root, file), { recursive: true });
+      const path = ".codex/skills/elsewhere/SKILL.md";
+      put(path, "---\n" + declaration + "\n---\n");
+      assert.throws(() => check(root));
+    },
+  );
+}
+test("a receipt and authorized versions are mandatory even with otherwise successful checks", () => {
+  const r = release();
+  for (const o of [r.round, r.approval, r.evidence]) {
+    delete o.versions;
+    delete o.ci;
+  }
+  for (const row of r.ledger) delete row.version;
+  for (const key in r.evidence.results)
+    if (key.startsWith("Package receipt ")) delete r.evidence.results[key];
+  assert.throws(() => decide(r));
+});
+test("auto-deleting the integration PR head cannot reopen the round", (t) => {
+  const { root, put } = fixture(t);
+  const manual = read("RELEASE.md");
+  const skill = read(".agents/skills/l-release/SKILL.md");
+  const lock = "refs/heads/release/round-main";
+  const head = skill.match(/refs\/heads\/release\/integrate-<D>/)?.[0] ?? lock;
+  assert(manual.includes(lock) && manual.includes(head));
+  put(lock, "M");
+  if (head !== lock) put(head, "integration");
+  rmSync(join(root, head));
+  assert.throws(
+    () => writeFileSync(join(root, lock), "new owner", { flag: "wx" }),
+    { code: "EEXIST" },
+  );
+  assert.equal(read(join(root, lock)), "M");
+});
+
+test("reject stale, skipped and missing receipts and version drift before prepare", () => {
+  for (const corrupt of [
+    (r) => delete r.evidence.results[receipt(r.round)],
+    (r) => (r.evidence.results[receipt(r.round)] = "skipped"),
+    (r) => {
+      for (const o of [r.round, r.approval, r.evidence]) o.ci.attempt++;
+    },
+    (r) => {
+      for (const o of [r.round, r.approval, r.evidence]) o.ci.tree = sha("f");
+    },
+    (r) => (r.round.versions.one = "1.0.0"),
+    (r) => (r.approval.versions.two = "1.0.0"),
+    (r) => (r.evidence.versions.one = "1.0.0"),
+    (r) => (r.ledger[1].version = "1.0.0"),
+    (r) => {
+      for (const o of [r.round, r.approval, r.evidence]) delete o.versions.one;
+    },
+  ]) {
+    const r = release();
+    corrupt(r);
+    assert.throws(() => decide(r));
+  }
+  assert.deepEqual(
+    decide(release()).map((x) => x.version),
+    ["0.3.0", "0.2.1-next.1"],
+  );
 });
