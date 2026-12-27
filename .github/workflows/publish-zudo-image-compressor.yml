@@ -28,7 +28,7 @@ env:
   APPROVED: ${{ inputs.digest }}
 jobs:
   candidate:
-    if: inputs.mode != 'resume'
+    if: inputs.mode != 'resume' && github.repository == 'Takazudo/zudo-image-compressor' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/release-candidate.yml
     permissions:
       actions: read
@@ -43,7 +43,7 @@ jobs:
       digest: ${{ inputs.digest }}
   receipt:
     needs: candidate
-    if: inputs.mode == 'dry-run'
+    if: inputs.mode == 'dry-run' && github.ref == 'refs/heads/main'
     name: Rehearsed SHA256 ${{ needs.candidate.outputs.digest }}
     runs-on: ubuntu-24.04
     steps:

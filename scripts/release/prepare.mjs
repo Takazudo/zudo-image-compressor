@@ -35,7 +35,7 @@ for (const flag of [[], ["--push"]])
 const project = api("");
 assert(
   project.permissions.push &&
-    project.default_branch === "main" &&
+    ["main", "develop"].includes(project.default_branch) &&
     !project.private &&
     !project.archived,
 );

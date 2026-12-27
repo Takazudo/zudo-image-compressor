@@ -1,5 +1,5 @@
 allowBuilds:
   esbuild: false
-# First-party releases are consumed right away. Third-party packages keep the default wait.
+minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - '@takazudo/*'
