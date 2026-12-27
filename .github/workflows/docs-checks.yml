@@ -1,10 +1,9 @@
 name: Documentation checks
 on:
   pull_request:
-    paths: ['docs/**', '.github/workflows/docs-deploy.yml', '.github/workflows/docs-checks.yml']
   # Every main push, so the newest commit always has a build to deploy.
   push:
-    branches: [main]
+    branches: [main, develop]
 
 permissions:
   contents: read

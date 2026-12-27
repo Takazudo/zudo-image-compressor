@@ -1,6 +1,18 @@
 # Releasing @takazudo/zudo-image-compressor
 
-Agents must enter through `l-make-release` for every release, including the first. Claude Code uses [.claude/skills/l-make-release](.claude/skills/l-make-release/SKILL.md). Codex discovers the same skill through `.agents/skills`, with a compatibility link in `.codex/skills`. This document is authoritative.
+Enter through [l-release](.agents/skills/l-release/SKILL.md) or its legacy alias l-make-release. This manual governs publication and recovery. Use l-release-audit for read-only coverage and l-release-recover for interruptions.
+
+## Branches and delivery record
+
+After cutover, development and sync PRs target develop. For a shipment first integrate the frozen develop commit into current main with history intact through the reviewed round PR in l-release. List included changes and compare each target to its last verified delivery. Repair docs there. Then, only for package impact, follow Prepare below in a **separate metadata-only PR** from the accepted main. Never bundle development changes into release/vX.Y.Z. Keep the demo pinned to published bytes, updating both languages after verification via development. A docs-only round skips npm. Every protected main push can deploy docs under [the existing admission rules](docs/README.md). Record its exact run and smoke the changed routes.
+
+Reserve the round by atomic GitHub create-ref of refs/heads/release/round-main at M, requiring a 201 and exact readback. Never update an existing reservation to acquire it. Bind approval, audit and checks to the exact PR base, head, frozen develop SHA, intended versions and complete destination set. Verify accepted SHA and matching tree before delivery. Invalidate evidence on any change including bot edits. Require successful package, dynamic package receipt, docs, claim, check and same-repository protections on release PRs. Skips, stale results and label or commit markers cannot satisfy a gate. Keep one ledger entry per authorized destination. Reject missing, extra, duplicate, conflicting or unknown results across the entire ledger before any write. The offline model in scripts/agent-workflows/round.mjs illustrates these decisions without conferring authority.
+
+A failed run is insufficient evidence of non-submission. Require affirmative run evidence that submit was never attempted, no spent marker and confirmed free version before new preparation. Reconcile public success with missing metadata through separate review only. Never resubmit. After delivery sync main to current develop by PR without dropping later changes. Once develop is default keep all dispatches explicitly on main and keep workflow files available on both branches.
+
+## First and subsequent publications
+
+For a previously unregistered package follow Owner setup below with Moya. A placeholder is not a usable release. For subsequent versions verify existing ownership, trust, public channels, immutable markers and last usable version. Skip bootstrap and never restage. In both cases stop after rehearsal until effective protections, authenticated owner dispatch and atomic claim with authoritative readback are wired and verified. Agents must never activate trust.
 
 ## Authority and prerequisites
 

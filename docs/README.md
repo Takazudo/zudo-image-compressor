@@ -25,7 +25,7 @@ The adapter builds dist/_worker.js and static assets. Keep .assetsignore with th
 
 ### Repeatable handoff
 
-The docs checks run on PRs that touch docs and on every push to main. They never deploy. After the clean install and browser checks above, use these commands in a clean Linux checkout with GNU tar and a fresh temporary directory.
+The docs checks run on every PR and on pushes to develop and main. They never deploy. After the clean install and browser checks above, use these commands in a clean Linux checkout with GNU tar and a fresh temporary directory.
 
 ```sh
 export RUNNER_TEMP="$(mktemp -d)"

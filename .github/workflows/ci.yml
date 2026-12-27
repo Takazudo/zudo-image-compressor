@@ -2,7 +2,7 @@ name: Package CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, develop]
 permissions:
   contents: read
 jobs:
@@ -31,12 +31,14 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: 24.19.0
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/agent-workflows/check.mjs
+      - run: node --test scripts/agent-workflows/contract.test.mjs
       - run: pnpm format:check
       - run: pnpm build
       - run: git diff --exit-code -- THIRD_PARTY_NOTICES
