@@ -3,6 +3,7 @@ import { zudoDoc } from "@takazudo/zudo-doc/config";
 
 export default defineConfig(
   zudoDoc({
+    chromeBindingsModule: "./src/chrome-bindings.ts",
     siteName: "zudo-image-compressor",
     siteDescription: "Compress PNG and JPEG images locally in a browser worker.",
     siteUrl: "https://zudo-image-compressor.zudolab.dev",

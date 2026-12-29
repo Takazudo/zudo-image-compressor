@@ -19,10 +19,10 @@
     "check:browser": "node scripts/browser.js"
   },
   "dependencies": {
-    "@takazudo/zfb": "10.2.0",
-    "@takazudo/zfb-adapter-cloudflare": "10.2.0",
-    "@takazudo/zfb-md-wasm": "10.2.0",
-    "@takazudo/zfb-runtime": "10.2.0",
+    "@takazudo/zfb": "10.2.1",
+    "@takazudo/zfb-adapter-cloudflare": "10.2.1",
+    "@takazudo/zfb-md-wasm": "10.2.1",
+    "@takazudo/zfb-runtime": "10.2.1",
     "@takazudo/zudo-doc": "19.3.1",
     "@takazudo/zudo-image-compressor": "0.2.0",
     "diff": "9.0.0",
