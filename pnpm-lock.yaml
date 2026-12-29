@@ -9,8 +9,8 @@ importers:
   .:
     devDependencies:
       '@takazudo/mdx-formatter':
-        specifier: 2.0.0
-        version: 2.0.0
+        specifier: 2.0.1
+        version: 2.0.1
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -197,8 +197,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@isaacs/nonrecursive-glob-match@1.1.11':
-    resolution: {integrity: sha512-sOusAQgGncjOTVw+B4F9fZOiyW4Azu+iMCg7zGOSCCUE6G3NgYL7FITkl2vb1sKbSTbZq+7vbd9OYqcGi4ls2g==}
+  '@isaacs/nonrecursive-glob-match@1.1.13':
+    resolution: {integrity: sha512-ap2HdFYRGVOtvlEWco4U6rroKG8eFIjVCZPggbCBzctGQ/b/U6AFpfYiQazEkpo7aHxf6e7rJjjuRttbcgCylQ==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -323,33 +323,33 @@ packages:
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
-  '@takazudo/mdx-formatter-darwin-arm64@2.0.0':
-    resolution: {integrity: sha512-mcvZMMsgsZr6pUfa81keX/MVViNdxAoSrd0cdDxU+RJJ8VCHcuw7pcNObmApBHPTQbfNL6XB6uK5VKyO9tfhdA==}
+  '@takazudo/mdx-formatter-darwin-arm64@2.0.1':
+    resolution: {integrity: sha512-Y8W214P6aIl+y1WR2RkpcIX+QihsqNlkVIRIV00enpvQx32AHYfdu5nwC6VB2Ty3HfwOOGoEI6BHZhc92Qk6ZA==}
     cpu: [arm64]
     os: [darwin]
 
-  '@takazudo/mdx-formatter-darwin-x64@2.0.0':
-    resolution: {integrity: sha512-Zb929mJZNNw2EYZ/IlyrXVEsuzmayRiKE7wmEw6xbiMaya7BaNUhspuykAlWExhFk6u96nYH1C/GJSTUS6j26A==}
+  '@takazudo/mdx-formatter-darwin-x64@2.0.1':
+    resolution: {integrity: sha512-4xQrMqPgJQuCHBQCZiJWKqIvxS2GUXcFOq6U9cjxcpAuEvcsHImvV+UElaOmoyCK+aKWRRzpI8I7lStGNWo8rg==}
     cpu: [x64]
     os: [darwin]
 
-  '@takazudo/mdx-formatter-linux-arm64-gnu@2.0.0':
-    resolution: {integrity: sha512-p5IrC2QsbTMvVb4it+DWNmMPTG3ACvqJrhUol373GVwumt+UZQODQu1aVPyWsZd3bmSnSB8TEYUAsCnLUEntfA==}
+  '@takazudo/mdx-formatter-linux-arm64-gnu@2.0.1':
+    resolution: {integrity: sha512-CobZeRow3qLerCVvhRQqzGOc5T68n0XFoSKBclI2GUkLIiXj+Tj2ifly1m6/2eHhzqRTcwjNflz8x5ZsQxIsYw==}
     cpu: [arm64]
     os: [linux]
 
-  '@takazudo/mdx-formatter-linux-x64-gnu@2.0.0':
-    resolution: {integrity: sha512-Imkuodq7ls0avVfBz8rUSy4+Q8UutGnZs7w3PW1twafx/KFhxmvaicOsElkr9/4DOXTVwvFlcynFmq3L6Ihh2Q==}
+  '@takazudo/mdx-formatter-linux-x64-gnu@2.0.1':
+    resolution: {integrity: sha512-CdnyJSE/AU+YbXA5B2OXoNK1MbIA3Yzis2rUD2NndFoCLr2FBLrkA/2lJx9grrDtGUB9oKCNq29eHoJyUXNorQ==}
     cpu: [x64]
     os: [linux]
 
-  '@takazudo/mdx-formatter-win32-x64-msvc@2.0.0':
-    resolution: {integrity: sha512-vOCLLPq1P9qPOG91w9vnmjKVbZSc64b4n7apu85vrR6ga5o3On4RHCQoxsN5A0YykWR7fJjAIT2R5JD6b/7Z+w==}
+  '@takazudo/mdx-formatter-win32-x64-msvc@2.0.1':
+    resolution: {integrity: sha512-QbagZr6ThwVHWhccB5ETLOAU9LgEx88Jcv2D3yVwqX6Jxy/D7rus6Bh5q5fxGwMJG533CRwhqwLz+K/tOe9bCA==}
     cpu: [x64]
     os: [win32]
 
-  '@takazudo/mdx-formatter@2.0.0':
-    resolution: {integrity: sha512-YztrBN/TGKBwvddsyKCbFsYze7CcNFLGTjCesZDaOuBUR2L8b9s6kgtF4ZvNGjhzmTkCpIp6Ha+GBffBWqL73Q==}
+  '@takazudo/mdx-formatter@2.0.1':
+    resolution: {integrity: sha512-C9wTxzuUzUTKZfjJpUsAmN1qba+q+orObUiYjORY6fwfC7sAe14V+oH8HRlAuBHVenQtiQgqJaGiRDLahjTWPg==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -649,8 +649,8 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
-  glob@15.0.12:
-    resolution: {integrity: sha512-Ahx4V6mD0SUirAdkdd/PyxUIsoO0GOJH2gdqqkd6/X/6dGVay2G64j9V3hcFMRFEhCPLdXE3UXjV6dmDaWfi6w==}
+  glob@15.0.17:
+    resolution: {integrity: sha512-ZClFXPgIQl/n2mIs2fLmWdbzqW73zXTxz3woo0+UkRHC+eN3HqP/y52rWgDtjjXdTJr/lG8gbExvZBAQKWvLHw==}
     engines: {node: 20 || >=22}
 
   graceful-fs@4.2.12:
@@ -755,8 +755,8 @@ packages:
     resolution: {integrity: sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==}
     engines: {node: '>= 0.6'}
 
-  minimatch@11.0.23:
-    resolution: {integrity: sha512-WHiydKyU5ZyO/Oyu3Cvgzx/P6Gxh8B7Gef9f+AprkOKVyFkCFuxPxvf1zCG1RUiQ1XkKINqazRCtpQSWgAm4Hw==}
+  minimatch@11.0.28:
+    resolution: {integrity: sha512-jtXG/cRrI1RoEbBqbbMYLA/+rXk52vFbsbo5wW4+YnBnUwhQHbVT0/mPgdfwTlKq2m2MGRrWKELY/UomAaL0VQ==}
     engines: {node: 20 || >=22}
 
   minimizer-webpack-plugin@5.16.2:
@@ -829,8 +829,8 @@ packages:
     resolution: {integrity: sha512-d5F42lBs2joQkGNrIMVwWvM9wfSqvU/a3Lg+1GJMbNhflgOE6riYjwjkfCyNzNpvblWPeLIUn5Z78Rx6mAGXBg==}
     engines: {node: '>=18'}
 
-  path-scurry@4.1.5:
-    resolution: {integrity: sha512-yVN2n74Tx+DidAeKDI3u4qjpzNdlbCKQOYZD9pXJ1AD2FiT/ND3t6Mgvh+bMob/wmJMvY3W2dxHHA39EYmx0NA==}
+  path-scurry@4.1.6:
+    resolution: {integrity: sha512-s/ShmLvkGuw2IJ86bTLN+/CdttmMGWtmRjpgeaWCgisossA+iAxvIGuwaQvmTjNap7GXDgoN6Dan+X9G7z8I1g==}
     engines: {node: 20 || >=22}
 
   picocolors@1.1.1:
@@ -1061,7 +1061,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@isaacs/nonrecursive-glob-match@1.1.11': {}
+  '@isaacs/nonrecursive-glob-match@1.1.13': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -1136,33 +1136,33 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.2': {}
 
-  '@takazudo/mdx-formatter-darwin-arm64@2.0.0':
+  '@takazudo/mdx-formatter-darwin-arm64@2.0.1':
     optional: true
 
-  '@takazudo/mdx-formatter-darwin-x64@2.0.0':
+  '@takazudo/mdx-formatter-darwin-x64@2.0.1':
     optional: true
 
-  '@takazudo/mdx-formatter-linux-arm64-gnu@2.0.0':
+  '@takazudo/mdx-formatter-linux-arm64-gnu@2.0.1':
     optional: true
 
-  '@takazudo/mdx-formatter-linux-x64-gnu@2.0.0':
+  '@takazudo/mdx-formatter-linux-x64-gnu@2.0.1':
     optional: true
 
-  '@takazudo/mdx-formatter-win32-x64-msvc@2.0.0':
+  '@takazudo/mdx-formatter-win32-x64-msvc@2.0.1':
     optional: true
 
-  '@takazudo/mdx-formatter@2.0.0':
+  '@takazudo/mdx-formatter@2.0.1':
     dependencies:
       chalk: 6.0.1
       commander: 15.1.0
-      glob: 15.0.12
+      glob: 15.0.17
       ignore: 7.0.18
     optionalDependencies:
-      '@takazudo/mdx-formatter-darwin-arm64': 2.0.0
-      '@takazudo/mdx-formatter-darwin-x64': 2.0.0
-      '@takazudo/mdx-formatter-linux-arm64-gnu': 2.0.0
-      '@takazudo/mdx-formatter-linux-x64-gnu': 2.0.0
-      '@takazudo/mdx-formatter-win32-x64-msvc': 2.0.0
+      '@takazudo/mdx-formatter-darwin-arm64': 2.0.1
+      '@takazudo/mdx-formatter-darwin-x64': 2.0.1
+      '@takazudo/mdx-formatter-linux-arm64-gnu': 2.0.1
+      '@takazudo/mdx-formatter-linux-x64-gnu': 2.0.1
+      '@takazudo/mdx-formatter-win32-x64-msvc': 2.0.1
 
   '@types/estree@1.0.11': {}
 
@@ -1421,10 +1421,10 @@ snapshots:
   fsevents@2.3.3:
     optional: true
 
-  glob@15.0.12:
+  glob@15.0.17:
     dependencies:
-      minimatch: 11.0.23
-      path-scurry: 4.1.5
+      minimatch: 11.0.28
+      path-scurry: 4.1.6
 
   graceful-fs@4.2.12: {}
 
@@ -1495,9 +1495,9 @@ snapshots:
 
   mime-db@1.54.0: {}
 
-  minimatch@11.0.23:
+  minimatch@11.0.28:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.11
+      '@isaacs/nonrecursive-glob-match': 1.1.13
       brace-expansion: 5.1.6
 
   minimizer-webpack-plugin@5.16.2(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.35)(webpack@5.114.4(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.35)):
@@ -1518,7 +1518,7 @@ snapshots:
 
   node-releases@2.0.69: {}
 
-  path-scurry@4.1.5: {}
+  path-scurry@4.1.6: {}
 
   picocolors@1.1.1: {}
 
