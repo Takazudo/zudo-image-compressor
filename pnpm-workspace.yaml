@@ -1,5 +1,8 @@
 allowBuilds:
   esbuild: false
+trustPolicyExclude:
+  - '@takazudo/*'
+
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - '@takazudo/*'
